@@ -2721,8 +2721,9 @@ async function onSealFaceAdded(result) {
 /* ============================================================================
    管理员：**人工智能修復**（印面影像；本单新增）
    ----------------------------------------------------------------------------
-   - 入口：印面块管理员动作区按钮（`data-admin-action="ai-enhance-face"`，仅管理员渲染；
-     仅**印面（FACE）且已有影像编号**可修 —— 无源图无从修）。
+   - 入口：**印面影像卡片内**、与【刪除】同排的影像级按钮（`data-admin-action="ai-enhance-face"`，
+     仅管理员渲染；仅**印面（FACE）且已有影像编号**可修 —— 无源图无从修）。修復对象是**影像**
+     不是印面 / 印章 ⇒ 入口随影像卡走，不放印面块标题旁的管理员动作区。
    - 通道：`services/aiEnhance.js` 的**异步三件套**（op `ai-enhance-submit` 提交载荷封闭
      **四键** image_id / seal_id / face_id / **request_id** ⇒ 立即回任务号；`ai-enhance-status`
      每 4 秒轮询；`ai-enhance-list` 列本印面任务）—— 与勘误 / 采纳同一用户令牌通道（含补签
@@ -3656,22 +3657,6 @@ async function onImageBookChange(imageId, event) {
             <AdminBadge />
             重新上傳印面圖
           </button>
-          <!-- 管理员专属（普通用户 / 游客 ⇒ 不渲染，DOM 零命中）：**人工智能修復**本印面的印面图。
-               仅**印面（FACE）且已有影像编号**可修（无源图无从修 ⇒ 边款 / 无图印面不呈现此按钮）；
-               管理员门沿用既有服务层判定（`canEditFixedAttributes`，role === 'admin'）。 -->
-          <button
-            v-if="canAiEnhanceFace && !face.isEdge && face.face_image_id"
-            class="btn btn--ghost btn--admin"
-            type="button"
-            data-admin-action="ai-enhance-face"
-            :data-face-id="face.id"
-            :title="`人工智能修復（僅${ADMIN_LABEL}可見）`"
-            :aria-label="`人工智能修復（僅${ADMIN_LABEL}可見）`"
-            @click="openAiEnhance(face)"
-          >
-            <AdminBadge />
-            人工智能修復
-          </button>
           <!-- 管理員專屬（普通使用者 / 遊客 ⇒ 不渲染，DOM 零命中）：**切換 base face**（裁定件
                v2 §六）—— 只在**非 base 的 FACE 面塊**渲染（已是 base ⇒ 不給按鈕；邊款 EDGE 亦不給）。
                鉤子只用 `data-action="set-base-face"`，**不進** `[data-admin-action]` 族。 -->
@@ -3743,6 +3728,24 @@ async function onImageBookChange(imageId, event) {
             >
               <AdminBadge />
               刪除
+            </button>
+            <!-- 管理员专属【人工智能修復】（普通用户 / 游客 ⇒ 不渲染，DOM 零命中）：入口落在
+                 **印面影像卡片内**、紧跟上方【刪除】**同一行级** —— 修復的对象是**这张印面影像**
+                 （img），不是印面 / 印章本身，所以不放印面块标题旁的动作区；
+                 `face.face_image_id` 由 `figure` 的 `v-if` 保证（与【刪除】同理，故不重复写）；
+                 管理员门沿用既有服务层判定（`canEditFixedAttributes`，role === 'admin'）。 -->
+            <button
+              v-if="canAiEnhanceFace && !face.isEdge"
+              class="btn btn--ghost btn--admin"
+              type="button"
+              data-admin-action="ai-enhance-face"
+              :data-face-id="face.id"
+              :title="`人工智能修復（僅${ADMIN_LABEL}可見）`"
+              :aria-label="`人工智能修復（僅${ADMIN_LABEL}可見）`"
+              @click="openAiEnhance(face)"
+            >
+              <AdminBadge />
+              人工智能修復
             </button>
             <!-- 影像勘誤入口已**并入**「可標記屬性」区的**唯一**【勘誤】入口（本單：两个入口合一）：
                  本影像卡不再单列【勘誤】钮（页面上 `/^勘誤$/` 的可见按钮因此恰 1 个）；影像操作
