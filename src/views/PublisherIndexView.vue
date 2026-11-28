@@ -33,6 +33,8 @@ import { ADMIN_LABEL } from '../data/roleLabels.js'
 import { admin, publishers } from '../services/index.js'
 /* 管理员专属入口按钮的角标（唯一实现；配 `.btn--admin` 虚线轮廓）。 */
 import AdminBadge from '../components/AdminBadge.vue'
+/* 頁頭統計行**單點**（全站唯一實現；spec §3.110.2）。 */
+import PageStats from '../components/PageStats.vue'
 
 /* ------------------------------ 权限门（判权单点 ＝ isAdminSession） ------------------------------ */
 const canManage = computed(() => admin.isAdminSession())
@@ -74,6 +76,28 @@ const visible = computed(() => {
 })
 
 const totalLabel = computed(() => String(visible.value.length))
+
+/* ------------------------------ 頁頭統計行（spec §3.110.9） ------------------------------ */
+/**
+ * **恰一項**【梓行 N 家】：數值 ＝ **全庫出版社行數**
+ * （`publishers.listPublishers().length`，本地鏡像全量行）——
+ * **不得**取當前搜索詞 / 性質篩選後的 `visible.length`（panel head「共 N 家」與本項
+ * **不是同一把尺**，二者並存、數字允許不同，**不得**為「看起來一致」改寫任一口徑）。
+ *
+ * 權限門（先過 `canManage`，**門外零讀取、零渲染**，不得先取後藏）；
+ * 讀取不可得 ⇒ `null` ⇒ 佔位 `—`（**不折成 0**）。
+ */
+const statsItems = computed(() => {
+  void revision.value
+  if (!canManage.value) return [] /* 門外：不讀、不渲染。 */
+  let count = null
+  try {
+    count = publishers.listPublishers().length
+  } catch (error) {
+    count = null /* 讀不到 ⇒ 佔位 `—`，不冒充 0。 */
+  }
+  return [{ label: '梓行', value: count, unit: '家' }]
+})
 
 /* ------------------------------ 行派生（只读） ------------------------------ */
 
@@ -274,6 +298,8 @@ async function save() {
           出版社（publisher）規範行：一家出版機構 / 印社 / 書肆一行，以 `PB` + 9 位碼為同一性
           （join 只認 id 不認名字）。社團與出版法人**分列不合并**；ISBN 反查只認出版法人的號段。
         </p>
+        <!-- 頁頭統計行（spec §3.110.3：說明段之下、同塊、獨占一行）；門外零渲染（`v-if` ＝ `canManage`）。 -->
+        <PageStats v-if="canManage" :items="statsItems" data-page-stats="publisher" />
       </div>
       <span class="publishers__gate" data-publishers-gate="admin">僅{{ ADMIN_LABEL }}</span>
     </div>

@@ -141,6 +141,56 @@ export async function catalogStats() {
   }
 }
 
+/** 公開只讀 op：頁頭統計行增量計數（雲函數 `PUBLIC_OPS.catalogStatsExtra`）。 */
+export const CATALOG_STATS_EXTRA_OP = 'catalogStatsExtra'
+
+/** 回包**恰 3 鍵**（順序即契約順序；前端只取 `edges` / `works` 兩值）。 */
+export const CATALOG_STATS_EXTRA_KEYS = Object.freeze(['ok', 'edges', 'works'])
+
+/**
+ * **不可得的計數位（`null` ⇒ 逐字顯佔位 `—`）**：**不折成 0**（`0` 是「真的為零」，
+ * `null` 是「讀不到 / 未落定」—— 兩者不得互冒）。
+ * @param {*} value 回包上的計數值
+ * @returns {number|null}
+ */
+function statCountOrNull(value) {
+  if (value === null || value === undefined) return null
+  const num = Number(value)
+  return Number.isFinite(num) && num >= 0 ? Math.floor(num) : null
+}
+
+/**
+ * **讀頁頭統計行增量計數**（`{action:'public', op:'catalogStatsExtra'}`，載荷空）。
+ *
+ * 兩值語義：`edges` ＝ 有影像的邊款面行數（首頁【邊款 N 面】）；`works` ＝ 有作者歸屬的
+ * 印章數（去重；`/persons`【作品 N 枚】）。雲端窗口未耗盡 ⇒ `works` 為 `null`（**不可得**）。
+ *
+ * 失敗一律回 `null`（**不拋、不編造 0**）；成功回**恰兩鍵** `{edges, works}`（`null` 原樣保留）。
+ * @returns {Promise<{edges:number|null, works:number|null}|null>}
+ */
+export async function catalogStatsExtra() {
+  if (!cloudBaseConfigured()) return null
+  const reply = await callCloudFunction(SEAL_CARDS_FUNCTION_NAME, {
+    action: SEAL_CARDS_ACTION,
+    op: CATALOG_STATS_EXTRA_OP,
+    payload: {}
+  })
+  if (!reply || reply.ok === false) return null
+  const result = reply.result
+  if (!result || typeof result !== 'object' || result.ok === false) return null
+  /* 回包缺鍵 ＝ 形態不符 ⇒ 當失敗（回 `null`），不拿殘缺值冒充計數。 */
+  if (
+    !Object.prototype.hasOwnProperty.call(result, 'edges') ||
+    !Object.prototype.hasOwnProperty.call(result, 'works')
+  ) {
+    return null
+  }
+  return {
+    edges: statCountOrNull(result.edges),
+    works: statCountOrNull(result.works)
+  }
+}
+
 /** `rows` 元素**恰 16 鍵**（順序即契約順序；取證可逐字比對）。 */
 export const SEAL_CARD_ROW_KEYS = Object.freeze([
   'stamp_id',

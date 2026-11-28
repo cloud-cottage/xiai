@@ -37,6 +37,8 @@ import PersonPicker from '../components/PersonPicker.vue'
 import PersonProposalDialog from '../components/PersonProposalDialog.vue'
 /* 管理员专属入口按钮的角标（唯一实现；配 `.btn--admin` 虚线轮廓）。 */
 import AdminBadge from '../components/AdminBadge.vue'
+/* 頁頭統計行**單點**（全站唯一實現；spec §3.110.2）。 */
+import PageStats from '../components/PageStats.vue'
 import { admin, persons, sealCards } from '../services/index.js'
 import { isLoggedIn } from '../data/session.js'
 import { toTraditionalText } from '../utils/traditional.js'
@@ -545,12 +547,58 @@ async function refreshBooks() {
   await loadBookCovers()
 }
 
+/* ------------------------------ 頁頭統計行（spec §3.110.5 ③） ------------------------------ */
+/* 【印譜 N 部】＝ **全庫**印譜行數（`listBooks({offset:0, limit:1}).total`，**無篩選**；
+   **不得**取當前篩選下的 `total`）；【影像 N 張】＝ `sealCards.catalogStats().images`
+   （與首頁同源同尺）。兩者**只在 `canManage` 內取**（非管理員 / 未登錄零請求、零渲染）；
+   單項失敗 / 未落定 ⇒ 該項 `null` ⇒ 佔位 `—`（不折 0）。 */
+const statsBooks = ref(null)
+const statsImages = ref(null)
+
+/** 兩項（每項恰三鍵；順序固定 ＝ 印譜 → 影像）。門外 ⇒ 空數組（整行不渲染）。 */
+const statsItems = computed(() => {
+  if (!canManage.value) return []
+  return [
+    { label: '印譜', value: statsBooks.value, unit: '部' },
+    { label: '影像', value: statsImages.value, unit: '張' }
+  ]
+})
+
+/* 兩項皆不可得（仍在讀 / 皆失敗）⇒ **整行不渲染**；任一可得 ⇒ 渲染、另一項顯示 `—`。 */
+const statsRowVisible = computed(
+  () => canManage.value && (statsBooks.value !== null || statsImages.value !== null)
+)
+
+/** 頁頭統計行取數（**權限門前置**：門外零請求，不得先取後藏）。 */
+async function loadStatsRow() {
+  if (!canManage.value) return
+  const api = await loadBookApi()
+  const booksPending =
+    api && typeof api.listBooks === 'function'
+      ? api
+          .listBooks({ offset: 0, limit: 1 })
+          .then((out) =>
+            out && out.ok === true && Number.isInteger(out.total) ? out.total : null
+          )
+          .catch(() => null)
+      : Promise.resolve(null)
+  const imagesPending = sealCards
+    .catalogStats()
+    .then((stats) => (stats ? stats.images : null))
+    .catch(() => null)
+  const [books, images] = await Promise.all([booksPending, imagesPending])
+  if (!canManage.value) return /* 讀回途中掉權 ⇒ 不落屏、不留殘值。 */
+  statsBooks.value = books
+  statsImages.value = images
+}
+
 /* 会话水合后才变成管理员的情形：`watch` 在 `canManage` 翻真时**才**发第一次请求。 */
 watch(
   canManage,
   (isManager) => {
     if (isManager) {
       refreshBooks()
+      void loadStatsRow()
     } else {
       books.value = []
       booksState.value = 'idle'
@@ -559,6 +607,9 @@ watch(
       coversState.value = 'idle'
       attachDelta.value = {}
       openBook.value = null
+      /* 門外：統計行兩項清零為 `null`（整行不渲染、零請求）。 */
+      statsBooks.value = null
+      statsImages.value = null
     }
   },
   { immediate: true }
@@ -574,6 +625,8 @@ watch(
           印譜（book）資料與影像歸屬關係目前僅{{ ADMIN_LABEL }}可見：一本印譜含書名、作者（印人庫引用）、
           ISBN、CIP 與首次出版年；一張影像至多歸一本印譜。點卡片開啟詳情，即場改資料、掛圖、選封面。
         </p>
+        <!-- 頁頭統計行（spec §3.110.3：說明段之下、同塊、獨占一行）；門外零渲染（`v-if` 內含 `canManage`）。 -->
+        <PageStats v-if="statsRowVisible" :items="statsItems" data-page-stats="book" />
       </div>
       <span class="books__gate" data-books-gate="admin">僅{{ ADMIN_LABEL }}</span>
     </div>

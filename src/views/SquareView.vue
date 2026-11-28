@@ -12,6 +12,8 @@ import UploadSealDialog from '../components/UploadSealDialog.vue'
 import SealFolderPicker from '../components/SealFolderPicker.vue'
 /* 管理员专属入口按钮的角标（唯一实现；配 `.btn--admin` 虚线轮廓）。 */
 import AdminBadge from '../components/AdminBadge.vue'
+/* 頁頭統計行**單點**（全站唯一實現；spec §3.110.2）。 */
+import PageStats from '../components/PageStats.vue'
 /* **識別編碼精確查**（§5）：服務層單點（decode ⇒ 按 `no` 等值匹配；查無即「查無此印」）。
    編碼入口已上收**頁頭單框雙態搜索**（`HeaderSearch`）—— 本頁只按 `route.query.code` 精確查，
    不再另設獨立 OTP 控件（全站唯一入口，任何頁面可用、鏈接可分享）。 */
@@ -283,27 +285,42 @@ watch(
    仍可用「載入更多」按鈕（同一執行點）。 */
 const sentinel = ref(null)
 let sentinelObserver = null
-/* 庫存總量（頁頭三計數）：失敗 ⇒ `null` ⇒ **整行不渲染**（不上屏「0 枚」冒充）。 */
+/* 庫存總量（頁頭統計行）：失敗 ⇒ `null` ⇒ **整行不渲染**（不上屏「0 枚」冒充）。 */
 const stats = ref(null)
-/** 三計數上屏文本（千分位；繁體量詞）。`stats` 為 `null` ⇒ 空陣列 ⇒ 整行不渲染。 */
+/* 頁頭統計行增量計數（`catalogStatsExtra`：`edges` ＝ 【邊款 N 面】）。失敗 ⇒ `null`
+   ⇒ 該項數字位顯示佔位 `—`（**不折 0**），其餘三項照常上屏。 */
+const statsExtra = ref(null)
+/**
+ * 頁頭統計行四項（`PageStats` 的 `items`，每項恰三鍵 `{label, value, unit}`、順序固定
+ * ＝ 璽印 → 印面 → **邊款** → 影像）。
+ * **`stats` 為 `null` ⇒ 空陣列 ⇒ 整行不渲染**（`catalogStats` 是本行的存在性判據）；
+ * `edges` 不可得 ⇒ 該項 `value: null` ⇒ 佔位 `—`。
+ */
 const statsItems = computed(() => {
   const s = stats.value
   if (!s) return []
-  const fmt = (n) => Number(n).toLocaleString('en-US')
-  return [`【璽印 ${fmt(s.seals)} 枚】`, `【印面 ${fmt(s.faces)} 個】`, `【影像 ${fmt(s.images)} 張】`]
+  const extra = statsExtra.value
+  return [
+    { label: '璽印', value: s.seals, unit: '枚' },
+    { label: '印面', value: s.faces, unit: '個' },
+    { label: '邊款', value: extra ? extra.edges : null, unit: '面' },
+    { label: '影像', value: s.images, unit: '張' }
+  ]
 })
 
 /**
- * 讀頁頭三計數（公開只讀 `catalogStats`；載荷空）。
- * **失敗不寫 0**：`sealCards.catalogStats()` 失敗回 `null` ⇒ 保持 `stats = null` ⇒ 整行不渲染，
- * 絕不把「讀不到」上屏成「庫存為零」。
+ * 讀頁頭統計行（公開只讀 `catalogStats` ＋ `catalogStatsExtra`；兩者載荷空、**恰兩個取數口**）。
+ * **失敗不寫 0**：`sealCards.catalogStats()` 失敗回 `null` ⇒ 保持 `stats = null` ⇒ 整行不渲染；
+ * `catalogStatsExtra()` 失敗回 `null` ⇒ 【邊款】項佔位 `—`（其餘三項照常），
+ * 絕不把「讀不到」上屏成「庫存為零」。兩計數無因果依賴 ⇒ 並行發起。
  */
 async function loadCatalogStats() {
-  try {
-    stats.value = await sealCards.catalogStats()
-  } catch (error) {
-    stats.value = null
-  }
+  const [sealStats, extraStats] = await Promise.all([
+    sealCards.catalogStats().catch(() => null),
+    sealCards.catalogStatsExtra().catch(() => null)
+  ])
+  stats.value = sealStats
+  statsExtra.value = extraStats
 }
 watch(dataVersion, () => { void loadCatalogStats() })
 
@@ -631,9 +648,7 @@ async function confirmClearLocal() {
       <div>
         <h1>璽印匯類</h1>
         <p>歷代印章與印面彙集於此，可按朝代、印面內容、印面風格與大類篩選，亦可查看印面詳情。</p>
-        <p v-if="statsItems.length" class="square__stats" data-catalog-stats>
-          <span v-for="item in statsItems" :key="item">{{ item }}</span>
-        </p>
+        <PageStats v-if="statsItems.length" :items="statsItems" data-page-stats="seal" data-catalog-stats />
       </div>
       <button
         v-if="canUploadSeal"
@@ -930,15 +945,8 @@ async function confirmClearLocal() {
   gap: var(--s-4);
 }
 
-/* 頁頭庫存三計數（【璽印 N 枚】【印面 N 個】【影像 N 張】）：與說明文字同寬、弱化一級。 */
-.square__stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-3);
-  margin-top: var(--s-2);
-  color: var(--muted-foreground, #666);
-  font-variant-numeric: tabular-nums;
-}
+/* 頁頭統計行樣式已**整體遷入**全局單點 `.page-stats`（`src/styles/base.css`，spec §3.110.2）；
+   本檔 `<style>` 區**零頁內統計行規則**（不留第二份）。 */
 
 .square__notice-link {
   color: var(--slot-gold-text);

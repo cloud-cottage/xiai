@@ -29,7 +29,7 @@
  *   E. `deleteSealPhoto`：非管理员拒；行不存在 ⇒ `INVALID_VALUE`；成功后行消失、
  *      op 级回包**恰** `{ok:true,deleted:true,object_retained:true}`；端到端信封只多两个读数键；
  *   F. 静态门：集合登记恰 23 成员且 `sealPhotos` ＝ `xiai_seal_photos`、
- *      `OPTIONAL_READ_COLLECTIONS` 含 `sealPhotos`、`PUBLIC_OPS` 恰 8 员、`ADMIN_OPS` 恰 56 员、
+ *      `OPTIONAL_READ_COLLECTIONS` 含 `sealPhotos`、`PUBLIC_OPS` 恰 9 员、`ADMIN_OPS` 恰 56 员、
  *      五 op 注册面（`OPS` / `ADMIN_OPS` / `PUBLIC_OPS` 互斥分派）、`index.js` 两个透传块各恰 1 处、
  *      行面 13 键 / 公开投影 12 键＝行面 − `created_by`（键面封闭负对照）、值域常量逐字；
  *   G. **两条内存变异负对照（磁盘零改动）**：① 去掉 `hidden !== true` 过滤 ⇒
@@ -755,7 +755,7 @@ section('E', 'deleteSealPhoto：非管理员拒 / 不存在 ⇒ INVALID_VALUE / 
 /* ===========================================================================
    F 段：静态门
    =========================================================================== */
-section('F', '静态门：集合登记 22→23 / 可选读白名单 / PUBLIC_OPS 8 / ADMIN_OPS 56 / 透传块 / 键面常量')
+section('F', '静态门：集合登记 22→23 / 可选读白名单 / PUBLIC_OPS 9 / ADMIN_OPS 56 / 透传块 / 键面常量')
 
 {
   const collections = Object.keys(ops.COLLECTIONS)
@@ -785,9 +785,9 @@ section('F', '静态门：集合登记 22→23 / 可选读白名单 / PUBLIC_OPS
   })
 
   const publicKeys = Object.keys(sealCards.PUBLIC_OPS)
-  check('F3', '⑥ `PUBLIC_OPS` **恰 8 成员**（… `listSealImages` ＋ `listSealPhotos`〔本單〕）、全为函数、`listSealPhotos` 在表内', {
-    count: 8,
-    keys: ['catalogStats', 'getPersonCard', 'listPersonCards', 'listSealCards', 'listSealCovers', 'listSealImages', 'listSealPhotos', 'suggestAuthors'],
+  check('F3', '⑥ `PUBLIC_OPS` **恰 9 成员**（… `listSealImages` ＋ `listSealPhotos`〔本單〕＋ `catalogStatsExtra`〔页头统计行增量计数〕）、全为函数、`listSealPhotos` 在表内', {
+    count: 9,
+    keys: ['catalogStats', 'catalogStatsExtra', 'getPersonCard', 'listPersonCards', 'listSealCards', 'listSealCovers', 'listSealImages', 'listSealPhotos', 'suggestAuthors'],
     allFunctions: true
   }, {
     count: publicKeys.length,

@@ -352,6 +352,18 @@ button {
   color: var(--c-text-muted);
 }
 
+/* 頁頭統計行（四頁單點樣式；spec §3.110.2）：`【<名詞> N <量詞>】` 逐項並列、
+   隨父容器換行、上承說明段一級節奏；只用設計令牌（零硬編碼顏色 / 字號），
+   弱化一級前景、千分位等寬對齊。遷移源 ＝ 首頁 `.square__stats`（已整體併入、不留第二份）。 */
+.page-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+  color: var(--c-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .panel {
   padding: var(--s-5);
   background: var(--slot-panel-bg);

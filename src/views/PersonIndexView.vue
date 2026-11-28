@@ -29,8 +29,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isLoggedIn } from '../data/session.js'
-import { persons, seals } from '../services/index.js'
+import { persons, sealCards, seals } from '../services/index.js'
 import PersonProposalDialog from '../components/PersonProposalDialog.vue'
+/* 頁頭統計行**單點**（全站唯一實現；spec §3.110.2）。 */
+import PageStats from '../components/PageStats.vue'
 /* 「僅基礎信息」徽标：判定**单点**在 `personCards.isBasicInfoOnlyCard`（详情页同一函数）。 */
 import { isBasicInfoOnlyCard } from '../services/personCards.js'
 import {
@@ -274,6 +276,16 @@ function jumpTo(initial) {
 onMounted(() => {
   window.addEventListener('scroll', syncActive, { passive: true })
   syncActive()
+  /* 頁頭統計行【作品 N 枚】：掛載時讀一次公開只讀 `catalogStatsExtra`（載荷空）；
+     失敗回 `null` ⇒ 該項佔位 `—`（不拋、不造 0）。 */
+  sealCards
+    .catalogStatsExtra()
+    .then((result) => {
+      statsWorks.value = result ? result.works : null
+    })
+    .catch(() => {
+      statsWorks.value = null
+    })
 })
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', syncActive)
@@ -290,6 +302,39 @@ const unavailable = computed(() => rosterRows.value.length === 0 && source.value
    落定後顯示真實數（空集則照實顯示 0）。 */
 const totalLabel = computed(() => (loading.value ? '—' : String(rosterRows.value.length)))
 const visibleLabel = computed(() => (loading.value ? '—' : String(visibleRows.value.length)))
+
+/* ------------------------------ 頁頭統計行（spec §3.110.5 ②） ------------------------------ */
+
+/* 【作品 N 枚】＝ `catalogStatsExtra().works`（**本頁唯一新增請求**，恰好一次；
+   失敗 / 未落定 ⇒ `null` ⇒ 佔位 `—`，**不折成 0**）。 */
+const statsWorks = ref(null)
+
+/**
+ * 統計行三項（`PageStats` 的 `items`，每項恰三鍵、順序固定 ＝ 印人 → **作品** → 朝代）。
+ *   · `印人` ＝ roster 行數、`朝代` ＝ 非空 `dynasty` **去重**值數 —— **本地推導、零新增請求**；
+ *     `印人` 與頁頭「收錄 N 位印人」**同源同數**（同用 `loading` 佔位：水合期皆 `—`，守 `AC-771`）；
+ *   · 水合期（`loading`）**三項一律 `null` ⇒ 皆顯 `—`**（不得顯 `0`）。
+ */
+const statsItems = computed(() => {
+  const pending = loading.value
+  const rows = rosterRows.value
+  const dynasties = new Set()
+  if (!pending) {
+    for (const row of rows) {
+      const dynasty = dynastyOf(row)
+      if (dynasty) dynasties.add(dynasty) /* 空串 / 缺鍵不計入、去重生效。 */
+    }
+  }
+  return [
+    { label: '印人', value: pending ? null : rows.length, unit: '位' },
+    { label: '作品', value: pending ? null : statsWorks.value, unit: '枚' },
+    { label: '朝代', value: pending ? null : dynasties.size, unit: '個' }
+  ]
+})
+
+/* 全部取數皆不可得（名錄讀面失敗且空集 ＋ 增量計數不可得）⇒ **整行不渲染**（守 `AC-997`）；
+   其余任一項可得 ⇒ 照常渲染、不可得的那一位顯示 `—`。 */
+const statsRowUnavailable = computed(() => unavailable.value && statsWorks.value === null)
 
 const emptyTitle = computed(() => {
   if (searching.value || textOf(dynastyPick.value)) return '查無所獲'
@@ -316,6 +361,8 @@ const emptyBody = computed(() => {
       <p class="roster__sub">
         收錄 <b data-roster-total>{{ totalLabel }}</b> 位印人<span class="roster__dot">·</span>依姓氏拼音 A–Z 編次<span class="roster__dot">·</span>字 · 號 · 齋號可檢索
       </p>
+      <!-- 頁頭統計行（spec §3.110.3：標題 ＋ 說明之下、同塊、獨占一行）；水合期三項皆 `—`。 -->
+      <PageStats v-if="!statsRowUnavailable" :items="statsItems" data-page-stats="person" />
     </header>
 
     <!-- 控制條：搜索 ＋ 朝代篩選 ＋ 結果計數（黏頂，方便長列表翻查）。 -->

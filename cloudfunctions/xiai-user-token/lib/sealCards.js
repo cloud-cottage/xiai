@@ -2896,6 +2896,93 @@ async function catalogStats(payload) {
   return { ok: true, seals: num(seals), faces: num(faces), images: num(images) }
 }
 
+/* ---------------------------------------------------------------------------
+ * 公开读 op：`catalogStatsExtra`（页头统计行增量计数；`PUBLIC_OPS` 第 9 成员）
+ * ---------------------------------------------------------------------------
+ * 契约（§3.110.12，逐条）：
+ *   · 载荷**封闭**：不接受任何参数；非空对象 ⇒ `INVALID_VALUE` ＋ **零读**
+ *     （判定早于一切 `count` / `read` 调用，与 `catalogStats` 同门同形）；
+ *   · 回包**恰 3 键** `{ok, edges, works}`；两值为**非负整数或 `null`**
+ *     （`null` ＝ 该计数不可得，**不得以 0 冒充**）；
+ *   · `edges` ＝ `count(xiai_faces, {kind:'EDGE'})`（＝ 有影像的邊款面行数 —— 写入路径
+ *     恒带 `edge_image_ids`，见 `lib/addSealFace.js` / `lib/faceLayerOps.js`；
+ *     若日后出现无影像 EDGE 行，本口径须以追加注收窄，登记见 spec §11 `W-98`（只列不裁））；
+ *   · `works` ＝ **有作者归属的印章数（去重印章、不是面行数）**：窗口扫 FACE 行、投影
+ *     印章键 ＋ `author_person_id`，印章键取序 `sealId` → `stamp_id` → `seal_id`、
+ *     作者非空者入集合去重计数；**窗口常量冻结** ＝ 每窗 1000 行、至多 20 窗；
+ *     **窗口未耗尽（末窗仍满窗）⇒ `works = null`**（禁止低估上屏、禁止拿面行数或
+ *     `xiai_seal_links` 行数冒充）；
+ *   · **恒零写**（含审计面）；两计数无因果依赖 ⇒ **并行**；失败由信封层
+ *     `index.js::handlePublic` 回 `STORAGE_UNAVAILABLE`（内部故障不伪装其它 `reason`）；
+ *     匿名可调。`catalogStats`（恰 4 键）一字未改。
+ * ------------------------------------------------------------------------ */
+
+/** `works` 窗口扫描的**每窗行数**（冻结值；不得漂移 —— spec §3.110.11）。 */
+const CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE = 1000
+
+/** `works` 窗口扫描的**至多窗数**（冻结值；不得漂移 —— spec §3.110.11）。 */
+const CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS = 20
+
+/**
+ * `works` 计数（**只读窗口扫描单点**）：经 `lib/ops.js::readAscendingWindowOf`
+ * （`_id` 升序 ＋ 严格大于游标 ＋ 等值 match 的既有窗口读能力，**不自建第二套**）
+ * 按窗扫 `xiai_faces` 中 `kind:'FACE'` 的行，投影印章键 ＋ `author_person_id`。
+ * @returns {Promise<number|null>} 去重后的有作者印章数；**窗口未耗尽 ⇒ `null`**
+ */
+async function countAuthorSealWorks() {
+  const ops = opsOf()
+  const seen = new Set()
+  let after = ''
+  for (let index = 0; index < CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS; index += 1) {
+    const rows = await ops.readAscendingWindowOf(
+      ops.COLLECTIONS.faces,
+      { kind: 'FACE' },
+      after,
+      CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE
+    )
+    const list = Array.isArray(rows) ? rows : []
+    if (list.length === 0) return seen.size /* 空窗 ⇒ 已扫尽。 */
+    for (const row of list) {
+      const author = text(row && row.author_person_id)
+      if (author === '') continue /* 作者非空才计入（空串 / 缺键不计）。 */
+      const sealKey =
+        text(row && row.sealId) || text(row && row.stamp_id) || text(row && row.seal_id)
+      if (sealKey === '') continue /* 无印章键 ⇒ 无法归属，不计入（不猜）。 */
+      seen.add(sealKey) /* 按印章键去重（同章多面同作者只 +1）。 */
+    }
+    if (list.length < CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE) return seen.size /* 末窗不满 ⇒ 已扫尽。 */
+    const last = list[list.length - 1]
+    after = text(last && last._id)
+    /* 末窗仍满窗（可能还有行没扫到）⇒ 本计数**不可得**：返回 `null`，绝不回部分计数。 */
+    if (after === '' || index === CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS - 1) return null
+  }
+  return null
+}
+
+/**
+ * **页头统计行增量计数**（`catalogStatsExtra`｜首页【邊款 N 面】＋ `/persons`【作品 N 枚】）。
+ * @param {object} payload 载荷（**封闭**：非空对象 ⇒ `INVALID_VALUE` ＋ 零读）
+ * @returns {Promise<{ok:true, edges:number, works:number|null}|
+ *                   {ok:false, reason:string, message:string}>}
+ */
+async function catalogStatsExtra(payload) {
+  if (payload !== undefined && payload !== null) {
+    if (typeof payload !== 'object' || Object.keys(payload).length > 0) {
+      return deny(REASONS.INVALID_VALUE, '此操作不接受任何參數；本次零讀取。')
+    }
+  }
+  const db = dbOf()
+  const ops = opsOf()
+  /* 两计数无因果依赖 ⇒ 并行（`edges` 的 `count` 与 `works` 的窗口扫描同批发起）。 */
+  const [edges, works] = await Promise.all([
+    countRows(db, ops.COLLECTIONS.faces, { kind: 'EDGE' }),
+    countAuthorSealWorks()
+  ])
+  const num = (value) => (Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.floor(Number(value)) : 0)
+  /* `works` 的 `null`（窗口未耗尽）原样透出，**不得折成 0**。 */
+  return { ok: true, edges: num(edges), works: works === null ? null : num(works) }
+}
+
 /**
  * **公开读「印章封面表」（`listSealCovers`｜2026-11-17 卡片矩陣單，本表第 6 成员）**
  * —— 薄委派：业务逻辑单点、载荷封闭键面与 `thumb_key` 派生都在 `lib/books.js::listSealCovers`
@@ -3365,12 +3452,13 @@ function listSealPhotos(payload) {
 /**
  * **匿名可调的公开 op 表**（`index.js` 在令牌校验**之前**按这张表分流；
  * 表外的一切 op 仍必须验 token）。**只读**：这里的 op 一律零写。
- * **恰 8 成员**：`listSealCards` ＋ `suggestAuthors`（§3.81.5 追加注 v1.100）
+ * **恰 9 成员**：`listSealCards` ＋ `suggestAuthors`（§3.81.5 追加注 v1.100）
  * ＋ `listPersonCards` / `getPersonCard`（人物读面改吃 CARD 主库；`2 → 4`）
  * ＋ `catalogStats`（首页页头三计数；`4 → 5`）
  * ＋ `listSealCovers`（卡片矩陣：印章封面 `thumb_key` 批量派生；`5 → 6`，恒零写）
  * ＋ `listSealImages`（搜索结果页影像瀑布流；`6 → 7`，恒零写）
- * ＋ `listSealPhotos`（實物照片只读列表；`7 → 8`，恒零写、**只回可见行**）。
+ * ＋ `listSealPhotos`（實物照片只读列表；`7 → 8`，恒零写、**只回可见行**）
+ * ＋ `catalogStatsExtra`（页头统计行增量计数 `edges` / `works`；`8 → 9`，恒零写）。
  */
 const PUBLIC_OPS = Object.freeze({
   listSealCards,
@@ -3380,14 +3468,15 @@ const PUBLIC_OPS = Object.freeze({
   catalogStats,
   listSealCovers,
   listSealImages,
-  listSealPhotos
+  listSealPhotos,
+  catalogStatsExtra
 })
 
 /**
  * **匿名可调的公开写 op 表**（`index.js` 在令牌 / 会话 / 配置判定**之前**按 `action:'public-write'`
  * 分流；与上面 `PUBLIC_OPS` **两张表分开可判负**）。**恰 1 成员**：`bumpSealView`
  * （印章浏览量 +1；裁定 §6）。表外 op ⇒ `FORBIDDEN` ＋ 零读零写。
- * `PUBLIC_OPS` **现恰 8 成员且恒零写** —— 而本表**恰 1 个写面**；新增的写 op 只能进本表。
+ * `PUBLIC_OPS` **现恰 9 成员且恒零写** —— 而本表**恰 1 个写面**；新增的写 op 只能进本表。
  */
 const PUBLIC_WRITE_OPS = Object.freeze({
   bumpSealView
@@ -3412,6 +3501,11 @@ module.exports = {
   /* 實物照片只读列表（本单 `PUBLIC_OPS` 7 → 8）：op 本体（薄委派 `lib/ops.js::listSealPhotoRows`；
      键面 / 过滤 / 排序 / 上限的真源在 `lib/ops.js`，此处零第二套）。 */
   listSealPhotos,
+  /* 页头统计行增量计数（本单 `PUBLIC_OPS` 8 → 9）：op 本体 ＋ `works` 冻结窗口常量
+     （每窗 1000 行 / 至多 20 窗；离线自检直接断言字面值）。 */
+  catalogStatsExtra,
+  CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE,
+  CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS,
   LIST_SEAL_IMAGES_SUCCESS_KEYS,
   LIST_SEAL_IMAGES_ROW_KEYS,
   LIST_SEAL_IMAGES_DEFAULT_LIMIT,

@@ -14,9 +14,10 @@
  *       `SUGGEST_AUTHORS_ALLOWED_KEYS`(3：face_id,name,limit) /
  *       `SUGGEST_AUTHORS_SUCCESS_KEYS`(4：ok,query,normalized,candidates) /
  *       `AUTHOR_CANDIDATE_KEYS`(7) / `MATCHED_FIELDS`(5：name,alias,courtesy,art,contains)。
- *   P1. `PUBLIC_OPS` **恰 8 成员**（`listSealCards` / `suggestAuthors` / `listPersonCards` /
+ *   P1. `PUBLIC_OPS` **恰 9 成员**（`listSealCards` / `suggestAuthors` / `listPersonCards` /
  *       `getPersonCard` / `catalogStats` / `listSealCovers` / `listSealImages`（v1.130 新增：
- *       搜索结果页影像瀑布流，恒零写）/ `listSealPhotos`（2026-11-27 實物照片只读列表，恒零写、只回可见行），皆函数）；表外 op（含一切管理员 op）走 `action:'public'` ⇒ `FORBIDDEN` ＋ 零读。
+ *       搜索结果页影像瀑布流，恒零写）/ `listSealPhotos`（2026-11-27 實物照片只读列表，恒零写、只回可见行）/
+ *       `catalogStatsExtra`（本单：页头统计行增量计数，恒零写）），皆函数）；表外 op（含一切管理员 op）走 `action:'public'` ⇒ `FORBIDDEN` ＋ 零读。
  *   P2. **两 op 载荷封闭**：未知键 / **身份类键**（`user_id` / `phone`）⇒ `INVALID_FIELD`
  *       ＋ 恰 3 键拒绝 ＋ 零读（判定早于任何读）。
  *   P3. `listSealCards` 回包**恰 5 键**、`rows` 每元素**恰 16 键**。
@@ -369,17 +370,17 @@ check('P0', '七张冻结常量逐字 ＝ 契约值（7 / 5 / 16 / 3 / 4 / 7 / 5
 }
 
 /* ===========================================================================
-   P1：`PUBLIC_OPS` 恰 8 成员 ＋ 表外 op 走 public ⇒ FORBIDDEN ＋ 零写
+   P1：`PUBLIC_OPS` 恰 9 成员 ＋ 表外 op 走 public ⇒ FORBIDDEN ＋ 零写
    =========================================================================== */
-section('P1', 'PUBLIC_OPS 恰 8（listSealCards / suggestAuthors / listPersonCards / getPersonCard / catalogStats / listSealCovers / listSealImages〔v1.130〕/ listSealPhotos〔2026-11-27〕）；表外 op ⇒ FORBIDDEN')
+section('P1', 'PUBLIC_OPS 恰 9（listSealCards / suggestAuthors / listPersonCards / getPersonCard / catalogStats / listSealCovers / listSealImages〔v1.130〕/ listSealPhotos〔2026-11-27〕/ catalogStatsExtra〔本单〕）；表外 op ⇒ FORBIDDEN')
 {
   const keys = Object.keys(sealCards.PUBLIC_OPS)
   const readsBefore = store.stats.reads
   const denied = await publicCall('repairPrimaryFace', {})
-  check('P1', '`PUBLIC_OPS` **恰 8 成员**（`listSealCards` / `suggestAuthors` / `listPersonCards` / `getPersonCard` / `catalogStats` / `listSealCovers` / `listSealImages`（v1.130 新增：搜索结果页影像瀑布流，恒零写）/ `listSealPhotos`（2026-11-27 實物照片只读列表，恒零写、只回可见行），皆函数）', {
-    count: 8,
-    keys: ['catalogStats', 'getPersonCard', 'listPersonCards', 'listSealCards', 'listSealCovers', 'listSealImages', 'listSealPhotos', 'suggestAuthors'],
-    types: ['function', 'function', 'function', 'function', 'function', 'function', 'function', 'function']
+  check('P1', '`PUBLIC_OPS` **恰 9 成员**（`listSealCards` / `suggestAuthors` / `listPersonCards` / `getPersonCard` / `catalogStats` / `listSealCovers` / `listSealImages`（v1.130 新增：搜索结果页影像瀑布流，恒零写）/ `listSealPhotos`（2026-11-27 實物照片只读列表，恒零写、只回可见行）/ `catalogStatsExtra`（本单：页头统计行增量计数 `edges` / `works`，恒零写），皆函数）', {
+    count: 9,
+    keys: ['catalogStats', 'catalogStatsExtra', 'getPersonCard', 'listPersonCards', 'listSealCards', 'listSealCovers', 'listSealImages', 'listSealPhotos', 'suggestAuthors'],
+    types: ['function', 'function', 'function', 'function', 'function', 'function', 'function', 'function', 'function']
   }, {
     count: keys.length,
     keys: sorted(keys),
@@ -432,6 +433,43 @@ section('P1', 'PUBLIC_OPS 恰 8（listSealCards / suggestAuthors / listPersonCar
     reason: statsDenied.reason,
     keys: shapeOf(statsDenied),
     reads: store.stats.reads - readsBeforePayload
+  })
+
+  /* P1e：新 op `catalogStatsExtra` 的**回包键面**（恰 3 键）与计数口径（匿名可调、恒零写）。
+     主种子：`xiai_faces` 恰 2 行（fc-0001 `kind:'FACE'` 无作者 ／ fc-0002 `kind:'EDGE'`）
+     ⇒ `edges` ＝ EDGE 行数 1、`works` ＝ 有作者去重印章 0。 */
+  const extraWritesBefore = store.stats.writes.length
+  const extraReply = await publicCall('catalogStatsExtra', {})
+  check('P1e', '`catalogStatsExtra` 匿名可调：回包**恰 3 鍵** `{ok,edges,works}` ＋ `edges`＝EDGE 面行数（1）＋ `works`＝有作者去重印章数（0）＋ **零写**', {
+    ok: true,
+    keys: 'edges,ok,works',
+    edges: 1,
+    works: 0,
+    writes: 0
+  }, {
+    ok: extraReply.ok,
+    reason: extraReply.reason,
+    keys: shapeOf(extraReply),
+    edges: extraReply.edges,
+    works: extraReply.works,
+    writes: store.stats.writes.length - extraWritesBefore
+  })
+
+  /* P1f：`catalogStatsExtra` 载荷封闭 —— 带任何参数 ⇒ `INVALID_VALUE` ＋ **零读**。 */
+  const extraReadsBefore = store.stats.reads
+  const extraDenied = await publicCall('catalogStatsExtra', { limit: 1 })
+  check('P1f', '`catalogStatsExtra` 載荷**封閉**：帶任何參數（`{limit:1}`）⇒ `INVALID_VALUE` ＋ **零讀** ＋ **零寫**', {
+    ok: false,
+    reason: 'INVALID_VALUE',
+    keys: 'message,ok,reason',
+    reads: 0,
+    writes: 0
+  }, {
+    ok: extraDenied.ok,
+    reason: extraDenied.reason,
+    keys: shapeOf(extraDenied),
+    reads: store.stats.reads - extraReadsBefore,
+    writes: store.stats.writes.length - extraWritesBefore
   })
 }
 
