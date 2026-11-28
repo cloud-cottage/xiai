@@ -16,9 +16,12 @@
  *      ⇒ `approveAndApply` 结构化失败（`reason` 原样）且 `nextSyncRow` **返回原行**；
  *      正对照：`applyUp` 成功时状态才推进到 `APPLIED`。
  *   D  **深链参数解析**：`https://xiai.plus/my/corrections?from=feicui&entity=…&key=…`
- *      ⇒ 定位成功；缺参 / 非本期实体 / 非 feicui 来源 ⇒ 结构化拒绝。
- *   E  **列表列面**：`listToXiai` 只回本期三实体、列面（实体 / 业务键 / 操作 / 差异字段数 /
- *      入队时间 / 状态）齐、`queue_id` 只认队列行（不编造）。
+ *      ⇒ 定位成功（**复数形全量八值** ＋ 单数形继续兼容）；缺参 / 表外实体
+ *      （`publisherz` / `pdfz` / `foo`）/ 非 feicui 来源 ⇒ 结构化拒绝；
+ *      **变异负对照 D15**（把新值从 `SYNC_ENTITIES` 表里拿掉 ⇒ 同一把尺子必红）。
+ *   E  **列表列面**：`listToXiai` 只回**八实体**（表外实体剔除、单数归一成复数）、
+ *      列面（实体 / 业务键 / 操作 / 差异字段数 / 入队时间 / 状态）齐、
+ *      `queue_id` 只认队列行（不编造）。
  *   F  **红线静态面**：路由表零 `/admin/sync`（审阅口复用 `/my/corrections`）、
  *      审阅段零全选一键通过入口。
  *   G  **状态门与幂等（本单）**：`canApproveSyncRow` 逐态（`PENDING` ⇒ true；其余五态 /
@@ -34,8 +37,8 @@
  */
 process.env.XIAI_NO_REAL_CARD = '1'
 
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 
 import * as sync from '../src/services/sync.js'
@@ -246,7 +249,44 @@ console.log(JSON.stringify({ section: 'D', title: '深链参数解析' }))
 
   check('D4', '缺 from ⇒ NO_DEEP_LINK（普通进页静默忽略）', 'NO_DEEP_LINK', sync.parseSyncDeepLink({ entity: 'books', key: 'BK1' }).reason)
   check('D5', 'from 非 feicui ⇒ NO_DEEP_LINK', 'NO_DEEP_LINK', sync.parseSyncDeepLink({ from: 'other', entity: 'books', key: 'BK1' }).reason)
-  check('D6', '非本期实体 seals ⇒ INVALID_VALUE（不放宽）', 'INVALID_VALUE', sync.parseSyncDeepLink({ from: 'feicui', entity: 'seals', key: 'S1' }).reason)
+  /* D6（新口径｜Zang 2026-11-28 词面统一裁定）：原断言「seals 必须 INVALID_VALUE」已作废 ——
+     深链 `entity` 两侧统一为**复数形全量** ⇒ 五个新值必须**合法且归一正确**；
+     单数形兼容见 D14、表外值仍拒见 D13、变异负对照见 D15。 */
+  const NEW_PLURALS = ['seals', 'faces', 'images', 'relations', 'pdfs']
+  check(
+    'D6',
+    '复数形全量：seals / faces / images / relations / pdfs 深链均合法且归一为自身',
+    NEW_PLURALS.map((name) => ({ ok: true, entity: name })),
+    NEW_PLURALS.map((name) => {
+      const parsed = sync.parseSyncDeepLink({ from: 'feicui', entity: name, key: 'K1' })
+      return { ok: parsed.ok, entity: parsed.item && parsed.item.entity }
+    })
+  )
+  check(
+    'D13',
+    '表外值（publisherz / pdfz / foo）⇒ INVALID_VALUE（封闭面不放宽）',
+    ['INVALID_VALUE', 'INVALID_VALUE', 'INVALID_VALUE'],
+    ['publisherz', 'pdfz', 'foo'].map((name) => sync.parseSyncDeepLink({ from: 'feicui', entity: name, key: 'K1' }).reason)
+  )
+  const SINGULAR_TO_PLURAL = {
+    book: 'books',
+    person: 'persons',
+    publisher: 'publishers',
+    seal: 'seals',
+    face: 'faces',
+    image: 'images',
+    relation: 'relations',
+    pdf: 'pdfs'
+  }
+  check(
+    'D14',
+    '单数形继续兼容：八个单数形逐个归一成对应复数形',
+    Object.values(SINGULAR_TO_PLURAL),
+    Object.keys(SINGULAR_TO_PLURAL).map((name) => {
+      const parsed = sync.parseSyncDeepLink({ from: 'feicui', entity: name, key: 'K1' })
+      return parsed.item && parsed.item.entity
+    })
+  )
   check('D7', '缺 entity ⇒ INVALID_VALUE', 'INVALID_VALUE', sync.parseSyncDeepLink({ from: 'feicui', key: 'BK1' }).reason)
   check('D8', '缺 key ⇒ MISSING_REQUIRED', 'MISSING_REQUIRED', sync.parseSyncDeepLink({ from: 'feicui', entity: 'books' }).reason)
   check('D9', '空 key ⇒ MISSING_REQUIRED', 'MISSING_REQUIRED', sync.parseSyncDeepLink({ from: 'feicui', entity: 'books', key: '   ' }).reason)
@@ -257,24 +297,62 @@ console.log(JSON.stringify({ section: 'D', title: '深链参数解析' }))
   })())
   /* canary：解析器不是恒返回 ok 的空壳 —— 同参去掉 from 必须翻红。 */
   check('D12', 'canary：三参齐 vs 去掉 from ⇒ 结果必须不同', true, sync.parseSyncDeepLink({ from: 'feicui', entity: 'books', key: 'BK1' }).ok !== sync.parseSyncDeepLink({ entity: 'books', key: 'BK1' }).ok)
+
+  /* ---- 变异负对照（Zang 裁定保留）：把新值从 `SYNC_ENTITIES` 表里拿掉 ⇒ 断言必红 ----
+     做法＝把 `src/services/sync.js` 的八值表原样抄一份、只删 `pdfs` 一项，落成同目录的
+     临时模块再动态 import（相对导入路径不变 ⇒ 拿到的是**真函数**，不是复刻谓词），
+     用**同一把尺子**量变异体：`pdfs` 必须从「合法」翻成 `INVALID_VALUE`。用完即删。 */
+  const SYNC_SOURCE_PATH = path.join(ROOT, 'src', 'services', 'sync.js')
+  const SYNC_SOURCE = readFileSync(SYNC_SOURCE_PATH, 'utf8')
+  const EIGHT_TABLE = "Object.freeze(['books', 'persons', 'publishers', 'seals', 'faces', 'images', 'relations', 'pdfs'])"
+  check('D15a', '变异基线：SYNC_ENTITIES 八值表面逐字在源里（否则变异无从谈起）', true, SYNC_SOURCE.includes(EIGHT_TABLE))
+  const mutantSource = SYNC_SOURCE.replace(EIGHT_TABLE, "Object.freeze(['books', 'persons', 'publishers', 'seals', 'faces', 'images', 'relations'])")
+  const mutantPath = path.join(ROOT, 'src', 'services', '.verify-sync-mutant.mjs')
+  let mutant = null
+  try {
+    writeFileSync(mutantPath, mutantSource)
+    mutant = await import(pathToFileURL(mutantPath).href)
+  } finally {
+    try {
+      unlinkSync(mutantPath)
+    } catch (cleanupErr) {
+      console.error(`MUTANT_CLEANUP_FAILED ${mutantPath}: ${cleanupErr.message}`)
+    }
+  }
+  check('D15', '变异负对照：表里拿掉 pdfs ⇒ 同一把尺子必红（真体 ok / 变异体 INVALID_VALUE）',
+    { real: 'ok', mutant: 'INVALID_VALUE' },
+    {
+      real: sync.parseSyncDeepLink({ from: 'feicui', entity: 'pdfs', key: 'K1' }).ok ? 'ok' : 'NOT_OK',
+      mutant: mutant && typeof mutant.parseSyncDeepLink === 'function'
+        ? mutant.parseSyncDeepLink({ from: 'feicui', entity: 'pdfs', key: 'K1' }).reason
+        : 'MUTANT_NOT_LOADED'
+    })
 }
 
 /* ===========================================================================
-   E 段 · 列表列面（本期三实体 ＋ 六列 ＋ queue_id 只认队列行）
+   E 段 · 列表列面（八实体 ＋ 六列 ＋ queue_id 只认队列行）
    =========================================================================== */
 console.log(JSON.stringify({ section: 'E', title: 'listToXiai 列面' }))
 {
   const log = []
   installTransport(log, (event) => {
     if (event.action === 'listDiff') {
+      /* 云端回**单数**（`seal` / `face` / `image` / `relation` / `pdf`）；两个表外值
+         （`publisherz` / `foo`）必须被剔除。共 9 条 ⇒ 上屏 7 行（E4）。 */
       return {
         ok: true,
         items: [
           { entity: 'books', subject: 'BK00001', direction: 'to-xiai', op: 'update', changed: ['title', 'year'], after: { title: 'x', year: 1999 } },
-          { entity: 'seals', subject: 'S1', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'y' } },
-          { entity: 'publishers', subject: 'PB000000001', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'z' } }
+          { entity: 'seal', subject: 'S1', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'y' } },
+          { entity: 'face', subject: 'AAAAAAAB', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'y' } },
+          { entity: 'image', subject: 'im-abc123', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'y' } },
+          { entity: 'relation', subject: 'rel-1', direction: 'to-xiai', op: 'create', changed: ['predicate'], after: { predicate: 'x' } },
+          { entity: 'pdf', subject: 'pdf-abc123', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'y' } },
+          { entity: 'publishers', subject: 'PB000000001', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'z' } },
+          { entity: 'publisherz', subject: 'X1', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'q' } },
+          { entity: 'foo', subject: 'X2', direction: 'to-xiai', op: 'create', changed: ['name'], after: { name: 'q' } }
         ],
-        count: 3,
+        count: 9,
         next_cursor: 'books|BK00002'
       }
     }
@@ -293,20 +371,47 @@ console.log(JSON.stringify({ section: 'E', title: 'listToXiai 列面' }))
   check('E2', '方向恒 to-xiai（第一发）', { direction: 'to-xiai', limit: 50 }, { direction: log[0].payload.direction, limit: log[0].payload.limit })
   check('E3', '两发只读：listDiff → listQueue', ['listDiff', 'listQueue'], log.map((event) => event.action))
   const rows = (listed.item && listed.item.items) || []
-  check('E4', '非本期实体（seals）被剔除 ⇒ 恰 2 行', 2, rows.length)
+  /* E4（新口径｜Zang 2026-11-28）：原断言「seals 被剔除 ⇒ 恰 2 行」已作废 ——
+     seals / faces / images / relations / pdfs 均**合法且归一正确**，表外值仍剔除。 */
+  check('E4', '复数形全量：五个新实体合法且归一、表外实体（publisherz / foo）剔除 ⇒ 恰 7 行', 7, rows.length)
+  check('E4b', '列面实体键＝复数形（单数归一后），顺序随差异行',
+    ['books', 'seals', 'faces', 'images', 'relations', 'pdfs', 'publishers'],
+    rows.map((row) => row.entity))
   check('E5', '行面六列齐（实体 / 业务键 / 操作 / 差异字段数 / 入队时间 / 状态）', ['queue_id', 'entity', 'key', 'op', 'diff_count', 'queued_at', 'status'], Object.keys(rows[0] || {}).filter((key) => ['queue_id', 'entity', 'key', 'op', 'diff_count', 'queued_at', 'status'].includes(key)))
   check('E6', '队列行对齐：queue_id / 入队时间 / 状态', { queue_id: 'q-9', queued_at: '2026-11-26T01:02:03.000Z', status: 'PENDING' }, { queue_id: rows[0].queue_id, queued_at: rows[0].queued_at, status: rows[0].status })
   check('E7', '差异字段数 ＝ changed 长度', 2, rows[0].diff_count)
   check('E8', '无队列行 ⇒ queue_id 空串（不编造）', { queue_id: '', status: '' }, { queue_id: rows[1].queue_id, status: rows[1].status })
   check('E9', '深链业务键与行 key 同面（可定位）', 'BK00001', rows[0].key)
 
-  /* 形态门：非本期实体 / 越界 limit ⇒ INVALID_VALUE ＋ 零请求。 */
+  /* 形态门：**表外实体**（publisherz / pdfz / foo）/ 越界 limit ⇒ INVALID_VALUE ＋ 零请求。
+     （原断言 `entity=pdf ⇒ INVALID_VALUE` 已随词面统一作废：`pdf` 是合法单数形，见 E13。） */
   const before = log.length
-  const badEntity = await sync.listToXiai({ entity: 'pdf' })
+  const badEntities = []
+  for (const name of ['publisherz', 'pdfz', 'foo']) {
+    badEntities.push(await sync.listToXiai({ entity: name }))
+  }
   const badLimit = await sync.listToXiai({ limit: 999 })
-  check('E10', 'entity=pdf（非本期）⇒ INVALID_VALUE', 'INVALID_VALUE', badEntity.reason)
+  check('E10', '表外实体（publisherz / pdfz / foo）⇒ INVALID_VALUE（封闭面不放宽）',
+    ['INVALID_VALUE', 'INVALID_VALUE', 'INVALID_VALUE'], badEntities.map((result) => result.reason))
   check('E11', 'limit=999（越界）⇒ INVALID_VALUE', 'INVALID_VALUE', badLimit.reason)
-  check('E12', '两道形态门零请求', before, log.length)
+  check('E12', '形态门零请求（表外实体与越界 limit 都不发请求）', before, log.length)
+
+  /* E13（新口径）：`pdf` 单数形与 `pdfs` 复数形都合法，且递云端一律换单数 `pdf`
+     （云端 `listDiff` 的 `entity` 入参面是单数七实体）。 */
+  const pdfLog = []
+  installTransport(pdfLog, (event) => {
+    if (event.action === 'listDiff') return { ok: true, items: [], count: 0, next_cursor: '' }
+    if (event.action === 'listQueue') return { ok: true, items: [], count: 0 }
+    return { ok: false, reason: 'NOT_FOUND', message: 'unexpected op' }
+  })
+  const pdfSingular = await sync.listToXiai({ entity: 'pdf' })
+  const pdfPlural = await sync.listToXiai({ entity: 'pdfs' })
+  check('E13', 'entity=pdf / pdfs 均合法，且递云端 entity 恒换单数 pdf',
+    [{ ok: true, cloud: 'pdf' }, { ok: true, cloud: 'pdf' }],
+    [
+      { ok: pdfSingular.ok, cloud: pdfLog[0] && pdfLog[0].payload.entity },
+      { ok: pdfPlural.ok, cloud: pdfLog[2] && pdfLog[2].payload.entity }
+    ])
   sync.resetSyncTransport()
 }
 
@@ -328,8 +433,17 @@ console.log(JSON.stringify({ section: 'F', title: '红线静态面' }))
   const syncSrc = read('src/services/sync.js')
   check('F6', '服务层零新建云函数（只打既有 feicui-shadow op 通道）', 'feicui-shadow', sync.SYNC_FUNCTION_NAME)
   check('F7', '服务层零 cloudfunctions 导入（不改 / 不直连云函数部署面）', 0, (syncSrc.match(/from '\.\.\/cloudfunctions/g) || []).length)
-  check('F8', '本期实体封闭三值', ['books', 'persons', 'publishers'], [...sync.SYNC_ENTITIES])
+  check('F8', '本期实体封闭八值（复数形全量｜Zang 2026-11-28 词面统一，原三值断言不放宽、只换新口径）',
+    ['books', 'persons', 'publishers', 'seals', 'faces', 'images', 'relations', 'pdfs'], [...sync.SYNC_ENTITIES])
   check('F9', '云队列状态六态冻结', ['APPLIED', 'APPROVED', 'CONFLICT', 'FAILED', 'PENDING', 'REJECTED'], [...sync.SYNC_QUEUE_STATUS].sort())
+  /* F11：单↔复正反表逐项互反（含新补的 `pdfs↔pdf` 一对；任一方向缺项 ⇒ 这里翻红）。 */
+  const ENTITY_PAIRS = [
+    ['books', 'book'], ['persons', 'person'], ['publishers', 'publisher'],
+    ['seals', 'seal'], ['faces', 'face'], ['images', 'image'],
+    ['relations', 'relation'], ['pdfs', 'pdf']
+  ]
+  check('F11', '正反表逐项互反（八实体单↔复，含 pdfs↔pdf）', ENTITY_PAIRS,
+    ENTITY_PAIRS.map(([plural, singular]) => [sync.syncEntityKeyOf(singular), sync.syncEntityCloudOf(plural)]))
 
   /* 门面挂载（页面经 `services/index.js` 取，不直碰 `data/*`）。 */
   const indexSrc = read('src/services/index.js')

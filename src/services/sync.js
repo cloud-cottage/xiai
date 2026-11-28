@@ -3,7 +3,11 @@
  * ============================================================================
  * 背景（Kevin 2026-11-26 裁定）：feicui 影子库与 xiai 比对后，「feicui 领先 xiai」的部分
  * 要引导用户到 xiai web 审阅；**审阅口复用 `/my/corrections` 纠错流**（不新建 `/admin/sync`）。
- * **本期实体只 `books` / `persons` / `publishers`**（第四实体不在本单，见 `SYNC_ENTITIES`）。
+ * **显式入参封闭八值复数形** `books` / `persons` / `publishers` / `seals` / `faces` /
+ * `images` / `relations` / `pdfs`（见 `SYNC_ENTITIES`：深链与
+ * `listToXiai({entity})` 的白名单）；**审阅表渲染面按 `ENTITY_CLOUD_OF` 八实体收单**
+ * —— 云端 `listDiff` 回来的 `seal` / `face` / `image` / `relation` / `pdf`
+ * 行本单起同样进表。
  *
  * 本文件是前端**唯一**的同步审阅入口（`MyCorrectionsView.vue` 只经本服务，不直碰 `data/*`、
  * 不直调云函数）：
@@ -21,7 +25,7 @@
  *     只有 `PENDING` 行可动作（按钮按状态收窄的判据单点）；按状态分流 `{pending, settled}`
  *     （保序、不改原数组；「僅顯示待審」开关用）；
  *   · `canReviewSync()`    —— 审阅段的渲染门（**判权单点 ＝ `session.js::isAdmin`**）；
- *   · `parseSyncDeepLink(query)` —— 深链 `?from=feicui&entity=<books|persons|publishers>&key=<业务键>` 解析。
+ *   · `parseSyncDeepLink(query)` —— 深链 `?from=feicui&entity=<复数形全量八值>&key=<业务键>` 解析。
  *
  * 硬口径（逐条）：
  *   · **回包恒四键 `{ok, reason, msg, item}`**（成功 `reason:''`、失败 `msg` 带可读原因）；
@@ -37,8 +41,12 @@
  *     `services/feicui.js::issueDeviceToken()`（同 `SHADOW_TOKEN_SECRET` 的斐萃设备令牌，
  *     体字段 `deviceToken` 携带；**只存内存、零持久化、不进 URL、不打日志**）；
  *   · **客户端 admin 门只是前置短路**（省一次必然被拒的往返）：服务端 role 判定才是唯一判据；
- *   · **本期实体封闭**：`entity` 不在 `SYNC_ENTITIES` ⇒ `INVALID_VALUE` ＋ 零请求；
- *     列表结果里非本期实体的行**一律不进审阅表**（第四实体不在本单）。
+ *   · **显式入参封闭**：`listToXiai({entity})` 与深链 `parseSyncDeepLink` 都只认
+ *     `SYNC_ENTITIES`（**复数形全量八值**）与 `ENTITY_CLOUD_OF` 的单数形
+ *     （`pdfz` / `publisherz` / `foo` 这类表外值 ⇒ `INVALID_VALUE` ＋ 零请求）；
+ *     两者都经 `syncEntityKeyOf` 归一到复数键；
+ *   · **列表渲染按 `ENTITY_CLOUD_OF` 八实体收单**：云端回的是单数实体，先经
+ *     `syncEntityKeyOf` 归一，**归不出来的（表外实体）不进审阅表**。
  *
  * @module services/sync
  */
@@ -57,27 +65,72 @@ export const SYNC_FUNCTION_NAME = 'feicui-shadow'
 /** 本单唯一方向：feicui 领先 ⇒ 待写入 xiai（`to-feicui` 下行不在本期审阅口）。 */
 export const SYNC_DIRECTION = 'to-xiai'
 
-/** **本期实体封闭三值**（Kevin 裁定：本期只 books / persons / publishers）。 */
-export const SYNC_ENTITIES = Object.freeze(['books', 'persons', 'publishers'])
+/**
+ * **本期实体封闭八值**（Zang 2026-11-28 裁定：深链 `entity` 词面两侧统一为**复数形全量**，
+ * 由三值扩为八值 —— `books` / `persons` / `publishers` / `seals` / `faces` / `images` /
+ * `relations` / `pdfs`；生成侧（feicui ⑦ 外链）一律发复数形，单数形继续兼容）。
+ */
+export const SYNC_ENTITIES = Object.freeze(['books', 'persons', 'publishers', 'seals', 'faces', 'images', 'relations', 'pdfs'])
 
 /* ---------------------------------------------------------------------------
    **实体名单/复数归一（跨边界必过这里）**
    ---------------------------------------------------------------------------
    云端 `feicui-shadow` 的 `listDiff` / `listQueue` 回的是**单数**（`book` / `person` /
-   `publisher`，与云端 `SYNC_ENTITIES` 同源），而本单的键面是**复数**（`books` /
-   `persons` / `publishers`）；斐萃侧深链历史上一度也写单数（`entity=book`）。
+   `publisher` / `seal` / `face` / `image` / `relation` / `pdf`，与云端 `SYNC_ENTITIES` 同源），
+   而本单的键面是**复数**（`books` / `persons` / `publishers` / `seals` / `faces` /
+   `images` / `relations` / `pdfs`）；斐萃侧深链历史上一度也写单数（`entity=book`）。
    实测（2026-11-27 真机）：审阅表「空着、零提示」——根因就是云端回的 `entity:'book'`
    被本文件的复数白名单`SYNC_ENTITIES.indexOf(name) === -1`**整行丢掉**（既不是 0 条数据，
    也不是权限，是名字对不上）。
    ⇒ **任何调用点都不得手写单/复数**：入参先 `syncEntityKeyOf`（→ 复数键），
    递云端前 `syncEntityCloudOf`（→ 单数）。 */
-const ENTITY_CLOUD_OF = Object.freeze({ books: 'book', persons: 'person', publishers: 'publisher' })
-const ENTITY_PLURAL_OF = Object.freeze({ book: 'books', person: 'persons', publisher: 'publishers' })
+/**
+ * **实体名 ↔ 云端单数名** 的两张互反表（跨边界**唯一**换形点；任何调用点都不得手写单/复数）。
+ *
+ * 八实体逐项一一对应（`ENTITY_PLURAL_OF` 是 `ENTITY_CLOUD_OF` 的反表，无孤儿键）：
+ * `books↔book` / `persons↔person` / `publishers↔publisher` / `seals↔seal` /
+ * `faces↔face` / `images↔image` / `relations↔relation` / **`pdfs↔pdf`**。
+ *
+ * 【词面口径（Zang 2026-11-28 裁定，取代早先的「已知不对称」）】**两侧一律复数形全量**：
+ * `SYNC_ENTITIES` 就是深链 / `listToXiai` 的显式入参封闭面，八值齐备 ⇒
+ *   · 云端回**单数**（`image` / `pdf`）⇒ 走 `ENTITY_PLURAL_OF` ⇒ 归一成 `images` / `pdfs` ⇒ 进审阅表；
+ *   · 深链 / 入参给**复数**（`books` / `seals` / `pdfs`）⇒ 直接在 `SYNC_ENTITIES` 里 ⇒ 认；
+ *   · **单数形继续兼容**（`syncEntityKeyOf('image')` ⇒ `'images'`），但**生成侧一律发复数形**；
+ *   · 表外值（`publisherz` / `pdfz` / `foo` …）两张表都不在 ⇒ 判空拒。
+ * 【判据落点】`scripts/verify-sync-review.mjs` D6 / D13 / D14 / D15 / E4 / E10 / F8 钉的
+ * 就是这条：八个复数形必须合法且归一正确、表外值必须 `INVALID_VALUE`，并带一条
+ * 「把新值从表里拿掉 ⇒ 断言必红」的变异负对照。
+ */
+const ENTITY_CLOUD_OF = Object.freeze({
+  books: 'book',
+  persons: 'person',
+  publishers: 'publisher',
+  seals: 'seal',
+  faces: 'face',
+  images: 'image',
+  relations: 'relation',
+  pdfs: 'pdf'
+})
+const ENTITY_PLURAL_OF = Object.freeze({
+  book: 'books',
+  person: 'persons',
+  publisher: 'publishers',
+  seal: 'seals',
+  face: 'faces',
+  image: 'images',
+  relation: 'relations',
+  pdf: 'pdfs'
+})
 
 /**
- * 任意形态的实体名 → **本单复数键**（不在三值内 ⇒ 空串，调用方据此拒/跳）。
+ * 任意形态的实体名 → **本单复数键**（判空 ⇒ 调用方据此拒/跳）。
+ *
+ * 认两类输入：① `SYNC_ENTITIES` 里的**复数形全量八值**（`books` … `pdfs`，原值返回）；
+ * ② `ENTITY_PLURAL_OF` 的**单数形**（`book` … `pdf` ⇒ 归一成 `books` … `pdfs`，
+ * 单数形继续兼容）。
+ * **不认**表外值（`publisherz` / `pdfz` / `foo` … ⇒ 返回 `''`，两张表都不在）。
  * @param {unknown} raw `book` / `books` / `person` / …
- * @returns {string} `books` | `persons` | `publishers` | ''
+ * @returns {string} `books` | `persons` | `publishers` | `seals` | `faces` | `images` | `relations` | `pdfs` | ''
  */
 export function syncEntityKeyOf(raw) {
   const value = text(raw)
@@ -88,11 +141,30 @@ export function syncEntityKeyOf(raw) {
 /**
  * 本单实体键 → **云端单数名**（`listDiff` / `listQueue` 的 `entity` 入参）。
  * @param {unknown} raw
- * @returns {string} `book` | `person` | `publisher` | ''
+ * @returns {string} `book` | `person` | `publisher` | `seal` | `face` | `image` | `relation` | `pdf` | ''
  */
 export function syncEntityCloudOf(raw) {
   const key = syncEntityKeyOf(raw)
   return key === '' ? '' : ENTITY_CLOUD_OF[key] || key
+}
+
+/**
+ * **`listToXiai` 的入参归一**（单数形与**已归一的复数形**都认）。
+ *
+ * 词面统一（Zang 2026-11-28）后 `SYNC_ENTITIES` 已是**复数形全量八值** ⇒
+ * `syncEntityKeyOf` 对八个复数形直接原值返回，本函数对深链给回的复数键
+ * （`target.entity = 'images'` / `'pdfs'`）不再判空 —— 直接拿它当
+ * `listToXiai({entity})` 的入参就是合法值。末行的 `ENTITY_CLOUD_OF` 兜底分支是
+ * **同义冗余的保底**（两表万一漂移，已是复数键的入参仍不被判空）。
+ * **不放宽封闭面**：表外值（`pdfz` / `foo` 这类）两张表都不在 ⇒ 照样判空。
+ * @param {unknown} raw
+ * @returns {string} 本单复数键或 `''`
+ */
+function normalizeSyncKey(raw) {
+  const viaSingular = syncEntityKeyOf(raw)
+  if (viaSingular !== '') return viaSingular
+  const value = text(raw)
+  return Object.prototype.hasOwnProperty.call(ENTITY_CLOUD_OF, value) ? value : ''
 }
 
 /** op 名（与同步面注册面逐字一致；**视图 / 组件不得另写 op 名字面值**）。 */
@@ -334,7 +406,7 @@ function rowOf(diff, queueRow) {
  * 两段只读：① `listDiff` 出差异项；② `listQueue`（**只读批量列出**，不是批量直通）对齐
  * `queue_id` / 入队时间 / 状态 —— 差异项本身没有这三个读数，**不编造**。
  * ②失败 ⇒ ①照常返回，行的 `queue_id` / `queued_at` / `status` 留空、`msg` 如实说明
- * （**不以空状态冒充「未入队」的成功读数**）。非本期实体的行一律剔除。
+ * （**不以空状态冒充「未入队」的成功读数**）。表外实体的行（归一后为空串）一律剔除。
  *
  * @param {{entity?:string, limit?:number, cursor?:string}} [options]
  * @returns {Promise<{ok:boolean, reason:string, msg:string,
@@ -343,10 +415,15 @@ function rowOf(diff, queueRow) {
 export async function listToXiai(options) {
   const opts = options && typeof options === 'object' ? options : {}
   const rawEntity = text(opts.entity)
-  /* 单/复数都认（历史深链写单数），但**一律归一成本单复数键**；递云端时再换单数。 */
-  const entity = rawEntity === '' ? '' : syncEntityKeyOf(rawEntity)
+  /* 单/复数都认（历史深链写单数、深链解析回给本页的是复数键），但**一律归一成本单复数键**；
+     递云端时再换单数。★归一走 `normalizeSyncKey` —— 词面统一后 `syncEntityKeyOf` 已认全
+     八值复数形，两路对合法输入等价；表外值判空 ⇒ 结构化拒（零请求）。 */
+  const entity = rawEntity === '' ? '' : normalizeSyncKey(rawEntity)
   if (rawEntity !== '' && entity === '') {
-    return fail('INVALID_VALUE', `entity 只接受 ${SYNC_ENTITIES.join(' / ')}（本期三實體）；本次零寫入。`)
+    return fail(
+      'INVALID_VALUE',
+      `entity 只接受 ${SYNC_ENTITIES.join(' / ')}（單複數皆可）；本次零寫入。`
+    )
   }
   const limit = normalizeLimit(opts.limit)
   if (limit === null) {
@@ -355,8 +432,11 @@ export async function listToXiai(options) {
   const cursor = text(opts.cursor)
 
   const payload = { direction: SYNC_DIRECTION, limit }
-  /* 云端只认单数（`book` / `person` / `publisher`）⇒ 这里必须换形，否则恒 `INVALID_VALUE`。 */
-  if (entity !== '') payload.entity = syncEntityCloudOf(entity)
+  /* 云端只认单数（`book` / `image` …）⇒ 这里必须换形，否则恒 `INVALID_VALUE`。
+     ★**直接查 `ENTITY_CLOUD_OF`**，不回炉 `syncEntityCloudOf`（后者先过 `syncEntityKeyOf`；
+     词面统一后两路对合法键等价，保留直查只为让「过滤键只来自本表」可静态核）。 */
+  const cloudEntity = entity === '' ? '' : ENTITY_CLOUD_OF[entity] || ''
+  if (cloudEntity !== '') payload.entity = cloudEntity
   if (cursor !== '') payload.cursor = cursor
 
   const listed = await request(SYNC_OP.listDiff, payload)
@@ -377,10 +457,10 @@ export async function listToXiai(options) {
   const rows = []
   rawItems.forEach((diff) => {
     if (!diff || typeof diff !== 'object') return
-    /* **本期实体封闭**：第四实体不进审阅表；云端回的是**单数**，先归一再判。 */
+    /* **渲染收单**：归一后为空串（表外实体）不进审阅表；云端回的是**单数**，先归一再判。 */
     const name = syncEntityKeyOf(diff.entity)
     if (name === '') return
-    /* 列面上统一成**本单复数键**（`books` / `persons` / `publishers`）：云端给的是单数，
+    /* 列面上统一成**本单复数键**（复数形全量八值）：云端给的是单数，
        若原样上屏，实体标签与深链会两套名字并存。 */
     rows.push(rowOf({ ...diff, entity: name }, queueByKey.get(`${name}|${text(diff.subject)}`) || null))
   })
@@ -563,8 +643,8 @@ function queryText(value) {
 
 /**
  * **深链解析**（feicui 侧生成
- * `https://xiai.plus/my/corrections?from=feicui&entity=<books|persons|publishers>&key=<业务键>`）。
- * 三参齐备且实体在本期封闭面内才 `ok:true`；任一不合 ⇒ 结构化拒绝（**不猜、不放宽**）。
+ * `https://xiai.plus/my/corrections?from=feicui&entity=<复数形全量八值>&key=<业务键>`）。
+ * 三参齐备且实体归得出来才 `ok:true`；任一不合 ⇒ 结构化拒绝（**不猜、不放宽**）。
  * `NO_DEEP_LINK` 是**解析层**的「不是深链」信号（普通进页 / 别的来源 ⇒ 静默忽略），
  * **不是写面拒绝 reason**，不参与任何落盘判定。
  * @param {object} query `route.query`
@@ -576,11 +656,16 @@ export function parseSyncDeepLink(query) {
   if (from !== SYNC_DEEP_LINK_FROM) {
     return fail('NO_DEEP_LINK', '不是斐萃深鏈（缺 from=feicui）。')
   }
-  /* 单/复数都认：斐萃历史深链写的是单数（`entity=book`），新版本写复数；
-     两者都必须能定位，否则「点过去没反应」会被误读成没数据。 */
+  /* 单/复数都认：斐萃历史深链写的是单数（`entity=book`），新版本一律写复数；
+     两者都必须能定位，否则「点过去没反应」会被误读成没数据。
+     ★ 八实体的复数形与单数形**都在表内**（Zang 2026-11-28 词面统一为复数形全量）；
+     表外值（`publisherz` / `pdfz` / `foo`）判空拒（`verify-sync-review` D13 钉死）。 */
   const entity = syncEntityKeyOf(queryText(q.entity))
   if (entity === '') {
-    return fail('INVALID_VALUE', `深鏈 entity 只接受 ${SYNC_ENTITIES.join(' / ')}（單複數皆可）。`)
+    return fail(
+      'INVALID_VALUE',
+      `深鏈 entity 只接受 ${SYNC_ENTITIES.join(' / ')}（單複數皆可）；本次零寫入。`
+    )
   }
   const key = queryText(q.key)
   if (key === '') {

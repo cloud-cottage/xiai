@@ -1204,7 +1204,7 @@ async function confirmRevoke() {
      （Kevin 红线：可批量列出、不许批量直通）。
    - **两步失败即停**：`approveAndApply` ＝ `approveQueue` → `applyUp`，任一步失败
      ⇒ 结构化 `reason` 上屏 ＋ **本地状态逐字不变**（`sync.nextSyncRow` 失败返回原行）。
-   - **深链**：`?from=feicui&entity=<books|persons|publishers>&key=<业务键>` 进页即定位
+   - **深链**：`?from=feicui&entity=<复数形全量八值>&key=<业务键>` 进页即定位
      （目标行排到首位 ＋ 高亮；其它行仍在 ⇒ 过滤 / 高亮两种读法都成立）。
    ============================================================================ */
 
@@ -2016,13 +2016,16 @@ watch(canSyncReview, (open, wasOpen) => {
 
     <!-- **來自斐萃的待審變更（本單新增｜任務 C）**：审阅口复用本页（**不新建 `/admin/sync` 路由**）。
          仅管理员渲染（`v-if="canSyncReview"` ⇒ 非管理员 **DOM 零命中**，不以 CSS 隐藏冒充）；
-         本期实体封闭 `books` / `persons` / `publishers`；**逐项**【通過並寫入】/【駁回】——
+         渲染面收单 **八实体**（`books` / `persons` / `publishers` / `seals` / `faces` /
+         `images` / `relations` / `pdfs`，经服务层 `ENTITY_CLOUD_OF` 归一；显式入参
+         ＝ `SYNC_ENTITIES` 复数形全量八值，单数形继续兼容）；
+         **逐项**【通過並寫入】/【駁回】——
          **不提供全选一键通过**（Kevin 红线：可批量列出、不许批量直通）；
          深链 `?from=feicui&entity=…&key=…` 进页即定位（目标行排首位 ＋ 高亮）。 -->
     <section v-if="canSyncReview" class="panel panel--admin" data-sync-review>
       <div class="panel__head">
         <h2>來自斐萃的待審變更</h2>
-        <span class="muted-hint">本期實體 books / persons / publishers · 共 {{ syncRows.length }} 條</span>
+        <span class="muted-hint">實體 books / persons / publishers / seals / faces / images / relations / pdfs · 共 {{ syncRows.length }} 條</span>
         <!-- 「僅顯示待審」（**默认开**）：开 ⇒ 表只列 `PENDING`（`partitionSyncRows` 分流），
              关 ⇒ 列出全部；已处理条数另起一行如实给（不置灰、不占位）。 -->
         <label class="review__only-mine">
