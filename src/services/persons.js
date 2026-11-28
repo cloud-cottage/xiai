@@ -1534,6 +1534,49 @@ export const PERSON_EDITABLE_FIELDS = Object.freeze([
 ])
 
 /**
+ * **多值字段（数组欄）面** —— 与服务端 `cloudfunctions/xiai-admin-token/lib/ops.js::PERSON_EDIT_ARRAY_LIMITS`
+ * **同集合**（真源在服务端：`courtesy_alt_names` / `zhaihao_alts`，上限 20 项、单项 40 字，
+ * 由服务端值域门唯一裁定；**本表只用于形状归一，不复制上限、不改服务端字段表**）。
+ *
+ * 为什么必须有它：详情页表单对这两个字段送的是 **textarea 多行文本（换行分隔的字符串）**
+ * （视图 `saveEdit()` 仍按「数组欄送多行文本」组包）⇒ 而服务端值域门只收 `Array` 或 `null`
+ * ⇒ 若原样下发，保存必报 `欄位 X 必須是文字陣列（或 null ＝清除）；本次零寫入。`
+ * ⇒ **在唯一写面 `updatePersonInfo` 里单点拆项**（见 `normalizePersonMultiValue`）。
+ *
+ * **单行字段与多行文本字段（`biehao_text` / `biography`）一律不在本表** ⇒ 它们永远按字符串下发，
+ * 绝不会被拆成数组。
+ */
+export const PERSON_MULTI_VALUE_FIELDS = Object.freeze(['courtesy_alt_names', 'zhaihao_alts'])
+
+/**
+ * **多值字段值归一（纯函数；导出以便离线验证 `scripts/verify-person-multi-field.mjs`）。**
+ *
+ * 形状口径（与服务端 `PERSON_EDIT_ARRAY_LIMITS` 的接受面逐条对齐）：
+ *   · **数组** ⇒ 逐项 `String` → `trim` → 去空项（**保序**；去重由服务端裁定，本层不去重）；
+ *   · **字符串** ⇒ 按换行拆（`/\r?\n/`，`\n` 与 `\r\n` 同吃）→ 逐项 `trim` → 去空项 ⇒ 数组；
+ *     **空串 ⇒ `[]`**（＝清除，与既有「空串 / 空数组 ＝ 清除」口径同义）；
+ *   · **`null`** ⇒ `null`（传 `null` 即清除，服务端已有该语义，本层不代改）；
+ *   · **其他类型（数字 / 布尔 / 对象）** ⇒ **不猜语义**，按既有单值分支当字符串处理
+ *     （`String(value)` 后走同一条拆行路径）——值域最终仍由服务端值域门裁定，本层不代裁；
+ *   · **显式 `undefined`** ⇒ `null`（与 `updatePersonInfo` 既有分支同义）。
+ *
+ * 幂等：归一结果再过一次本函数逐字不变 ⇒ 视图「预填 `join('\n')` → 提交拆项」来回不漂移。
+ *
+ * @param {*} value 调用方 / 表单原始值
+ * @returns {string[]|null} 可直接下发给服务端值域门的形状
+ */
+export function normalizePersonMultiValue(value) {
+  if (value === null || value === undefined) return null
+  const parts = Array.isArray(value) ? value : String(value).split(/\r?\n/)
+  const out = []
+  for (const item of parts) {
+    const text = item === null || item === undefined ? '' : String(item).trim()
+    if (text !== '') out.push(text)
+  }
+  return out
+}
+
+/**
  * 当前（或指定）账号是否可补充 / 编辑印人信息 —— 详情页据此决定**是否渲染入口**
  * （非管理员 / 游客 / `tmp-` 暂存编号 ⇒ 零渲染、零 DOM 命中）。
  *
@@ -1561,7 +1604,8 @@ export function canEditPersonInfo(actor, personCode) {
  * （取证 → 过门；服务端依次跑**封闭键面 → 值域门 → 身份门 → 读行 → 存在性门 → 写入**）。
  *
  * @param {object} fields 载荷面：`person_id` ＋ 13 个可写字段（**未传的键 ＝ 不改**；
- *   空串 / 空数组 ＝ 清除）
+ *   空串 / 空数组 ＝ 清除）。数组欄（`PERSON_MULTI_VALUE_FIELDS`）在本层**单点拆项**：
+ *   多行文本字符串 ⇒ 数组、空串 ⇒ `[]`、`null` ⇒ `null`（见 `normalizePersonMultiValue`）
  * @returns {Promise<{ok:true, row:object, changed:string[]}
  *                  |{ok:false, reason:string, message:string}>} **恒不抛**
  */
@@ -1581,6 +1625,14 @@ export async function updatePersonInfo(fields) {
   for (const key of PERSON_EDITABLE_FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(source, key)) continue
     const value = source[key]
+    /* **数组欄单点拆项**：视图对 `courtesy_alt_names` / `zhaihao_alts` 送的是换行分隔的多行文本
+       字符串 ⇒ 服务端值域门只收 `Array` / `null` ⇒ 必须在此拆成数组，否则必拒（零写入）。
+       **只走本表**（`PERSON_MULTI_VALUE_FIELDS` ＝ 服务端 `PERSON_EDIT_ARRAY_LIMITS` 同集合）⇒
+       `biehao_text` / `biography` 等多行文本字段**不入本支**，照旧按字符串下发。 */
+    if (PERSON_MULTI_VALUE_FIELDS.indexOf(key) !== -1) {
+      payload[key] = normalizePersonMultiValue(value)
+      continue
+    }
     if (Array.isArray(value)) {
       payload[key] = value.map((item) => (item === null || item === undefined ? '' : String(item)))
       continue

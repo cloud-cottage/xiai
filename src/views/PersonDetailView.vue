@@ -297,7 +297,11 @@ function pickEditableRow(serverRow) {
 async function saveEdit() {
   if (editBusy.value) return
   editError.value = ''
-  /* **只送改動過的欄**（未改動 ⇒ 鍵不入載荷 ⇒ 服務端「未傳 ＝ 不改」）。 */
+  /* **只送改動過的欄**（未改動 ⇒ 鍵不入載荷 ⇒ 服務端「未傳 ＝ 不改」）。
+     **數組欄（`courtesy_alt_names` / `zhaihao_alts`）一律送「多行文本字串」**（textarea 原文，
+     逐字比對基線也按字串比）——**拆成陣列由服務層單點收口**（`persons.js::updatePersonInfo`
+     按 `PERSON_MULTI_VALUE_FIELDS` 拆項）；本視圖不自拆、也不改比對口径。
+     `biehao_text` / `biography` 是多行**文本**欄，不屬數組欄，照舊整串下發。 */
   const fields = { person_id: wantedCode.value }
   const base = editBaseline.value
   EDIT_FIELDS.forEach((key) => {
