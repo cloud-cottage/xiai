@@ -436,14 +436,16 @@ section('P1', 'PUBLIC_OPS 恰 9（listSealCards / suggestAuthors / listPersonCar
   })
 
   /* P1e：新 op `catalogStatsExtra` 的**回包键面**（恰 3 键）与计数口径（匿名可调、恒零写）。
-     主种子：`xiai_faces` 恰 2 行（fc-0001 `kind:'FACE'` 无作者 ／ fc-0002 `kind:'EDGE'`）
-     ⇒ `edges` ＝ EDGE 行数 1、`works` ＝ 有作者去重印章 0。 */
+     主种子：`xiai_faces` 恰 2 行（fc-0001 `kind:'FACE'`、`is_primary:true`、带影像 ／
+     fc-0002 `kind:'EDGE'`）⇒ 按**新口径**（非主印面且带影像的面行数）：该章唯一 FACE 行
+     即主面、EDGE 行不进扫描 ⇒ `edges` ＝ 0；`works` ＝ 有作者去重印章 0。
+     （旧口径 `edges` ＝ `count(kind:'EDGE')` 已作废 —— 依据 §3.110 追加注，本断言同步收窄。） */
   const extraWritesBefore = store.stats.writes.length
   const extraReply = await publicCall('catalogStatsExtra', {})
-  check('P1e', '`catalogStatsExtra` 匿名可调：回包**恰 3 鍵** `{ok,edges,works}` ＋ `edges`＝EDGE 面行数（1）＋ `works`＝有作者去重印章数（0）＋ **零写**', {
+  check('P1e', '`catalogStatsExtra` 匿名可调：回包**恰 3 鍵** `{ok,edges,works}` ＋ `edges`＝非主印面且带影像的面行数（0：该章唯一 FACE 行即主面；EDGE 行不进）＋ `works`＝有作者去重印章数（0）＋ **零写**', {
     ok: true,
     keys: 'edges,ok,works',
-    edges: 1,
+    edges: 0,
     works: 0,
     writes: 0
   }, {

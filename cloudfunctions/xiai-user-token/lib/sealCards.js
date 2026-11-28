@@ -2904,34 +2904,75 @@ async function catalogStats(payload) {
  *     （判定早于一切 `count` / `read` 调用，与 `catalogStats` 同门同形）；
  *   · 回包**恰 3 键** `{ok, edges, works}`；两值为**非负整数或 `null`**
  *     （`null` ＝ 该计数不可得，**不得以 0 冒充**）；
- *   · `edges` ＝ `count(xiai_faces, {kind:'EDGE'})`（＝ 有影像的邊款面行数 —— 写入路径
- *     恒带 `edge_image_ids`，见 `lib/addSealFace.js` / `lib/faceLayerOps.js`；
- *     若日后出现无影像 EDGE 行，本口径须以追加注收窄，登记见 spec §11 `W-98`（只列不裁））；
- *   · `works` ＝ **有作者归属的印章数（去重印章、不是面行数）**：窗口扫 FACE 行、投影
- *     印章键 ＋ `author_person_id`，印章键取序 `sealId` → `stamp_id` → `seal_id`、
- *     作者非空者入集合去重计数；**窗口常量冻结** ＝ 每窗 1000 行、至多 20 窗；
- *     **窗口未耗尽（末窗仍满窗）⇒ `works = null`**（禁止低估上屏、禁止拿面行数或
- *     `xiai_seal_links` 行数冒充）；
- *   · **恒零写**（含审计面）；两计数无因果依赖 ⇒ **并行**；失败由信封层
- *     `index.js::handlePublic` 回 `STORAGE_UNAVAILABLE`（内部故障不伪装其它 `reason`）；
- *     匿名可调。`catalogStats`（恰 4 键）一字未改。
+ *   · `edges` ＝ **非主印面的面行数（只计带影像者）**（新口径终审）：
+ *     ① 按印章键（`faceSealKeyOf` ＝ `sealId` → `stamp_id` → `seal_id`）逐章聚合 FACE 行；
+ *     ② 每章取**恰一枚主面**（复用唯一单点 `primaryFaceOf`：`is_primary === true`、
+ *        多枚标记取 `face_no` 最小；**该章无此标记 ⇒ `face_no` 最小的 FACE 行**）；
+ *     ③ 其余 FACE 行即 side face，**只计带影像者**（`face_image_id` 非空 **或**
+ *        `edge_image_ids[]` 非空）；无印章键的面行无法归属任一章 ⇒ 不计（不猜）；
+ *     **旧口径作废，依据 §3.110 追加注**：旧口径 `count(xiai_faces, {kind:'EDGE'})`
+ *     在 v1.113 迁移把 EDGE 全并进 FACE 后恒回 0（线上实测 `{ok:true,edges:0,works:400}`、
+ *     页面显【邊款 0 面】）⇒ 本实现**零残留旧路**（注释亦不以其作数值依据）；
+ *   · `works` ＝ **有作者归属的印章数（去重印章、不是面行数）**：投影印章键 ＋
+ *     `author_person_id`，作者非空者入集合去重计数；
+ *   · **两数共用同一次窗口扫描**（单点 `scanCatalogStatsCounts`：`edges` 按章聚合、
+ *     `works` 入 `Set` 去重，一次扫窗同时出两数、**零第二次读**）；**窗口常量冻结**
+ *     ＝ 每窗 1000 行、至多 20 窗（常量名与字面值一字未改）；
+ *     **窗口未耗尽（末窗仍满窗）⇒ `edges` 与 `works` 同为 `null`**（禁止低估上屏、
+ *     禁止拿面行数或 `xiai_seal_links` 行数冒充）；
+ *   · **恒零写**（含审计面）；失败由信封层 `index.js::handlePublic` 回
+ *     `STORAGE_UNAVAILABLE`（内部故障不伪装其它 `reason`）；匿名可调。
+ *     `catalogStats`（恰 4 键）一字未改。
  * ------------------------------------------------------------------------ */
 
-/** `works` 窗口扫描的**每窗行数**（冻结值；不得漂移 —— spec §3.110.11）。 */
+/** 窗口扫描的**每窗行数**（冻结值；不得漂移 —— spec §3.110.11；`edges` / `works` 共用）。 */
 const CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE = 1000
 
-/** `works` 窗口扫描的**至多窗数**（冻结值；不得漂移 —— spec §3.110.11）。 */
+/** 窗口扫描的**至多窗数**（冻结值；不得漂移 —— spec §3.110.11；`edges` / `works` 共用）。 */
 const CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS = 20
 
+/** 面行是否**带影像**（`face_image_id` 非空 **或** `edge_image_ids[]` 非空；`text()` 归一、滤空）。 */
+function faceRowHasImageOf(row) {
+  if (text(row && row.face_image_id) !== '') return true
+  const ids = Array.isArray(row && row.edge_image_ids) ? row.edge_image_ids : []
+  for (const item of ids) {
+    if (text(item) !== '') return true
+  }
+  return false
+}
+
 /**
- * `works` 计数（**只读窗口扫描单点**）：经 `lib/ops.js::readAscendingWindowOf`
- * （`_id` 升序 ＋ 严格大于游标 ＋ 等值 match 的既有窗口读能力，**不自建第二套**）
- * 按窗扫 `xiai_faces` 中 `kind:'FACE'` 的行，投影印章键 ＋ `author_person_id`。
- * @returns {Promise<number|null>} 去重后的有作者印章数；**窗口未耗尽 ⇒ `null`**
+ * `edges` 口径纯函数：逐章聚合的 FACE 行 ⇒ **非主印面且带影像**的面行数。
+ * 主面判据复用唯一单点 `primaryFaceOf`（**零第二套**）；主面即同一行对象 ⇒ 恒等比较排除。
+ * @param {Map<string, Array<object>>} chapters 印章键 → 该章 FACE 行（窗口序）
+ * @returns {number}
  */
-async function countAuthorSealWorks() {
+function countSideFacesWithImageOf(chapters) {
+  let count = 0
+  for (const rows of chapters.values()) {
+    const primary = primaryFaceOf(rows)
+    if (!primary) continue /* 防御：只喂 FACE 行 ⇒ 不会空；空 ⇒ 不计（不猜）。 */
+    for (const row of rows) {
+      if (row === primary) continue /* 每章恰一枚主面 ⇒ 其余行即 side face。 */
+      if (faceRowHasImageOf(row)) count += 1 /* 只计带影像者（无影像 side face 不计）。 */
+    }
+  }
+  return count
+}
+
+/**
+ * **`edges` ＋ `works` 共用的窗口扫描单点**（一次扫窗同时出两数、零第二次读）：
+ * 经 `lib/ops.js::readAscendingWindowOf`（`_id` 升序 ＋ 严格大于游标 ＋ 等值 match 的既有
+ * 窗口读能力，**不自建第二套**）按窗扫 `xiai_faces` 中 `kind:'FACE'` 的行；
+ * `works` 侧投影印章键 ＋ `author_person_id` 入 `Set` 去重，`edges` 侧按印章键聚合进 `Map`
+ * （扫尽后再逐章定主面、计 side face —— 主面判定必须等该章全部行到齐，故先聚合后计）。
+ * @returns {Promise<{edges:number, works:number}|null>} 两数；**窗口未耗尽 ⇒ `null`（两值同不可得）**
+ */
+async function scanCatalogStatsCounts() {
   const ops = opsOf()
   const seen = new Set()
+  const chapters = new Map()
+  const tally = () => ({ edges: countSideFacesWithImageOf(chapters), works: seen.size })
   let after = ''
   for (let index = 0; index < CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS; index += 1) {
     const rows = await ops.readAscendingWindowOf(
@@ -2941,19 +2982,20 @@ async function countAuthorSealWorks() {
       CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE
     )
     const list = Array.isArray(rows) ? rows : []
-    if (list.length === 0) return seen.size /* 空窗 ⇒ 已扫尽。 */
+    if (list.length === 0) return tally() /* 空窗 ⇒ 已扫尽。 */
     for (const row of list) {
+      const sealKey = faceSealKeyOf(row)
       const author = text(row && row.author_person_id)
-      if (author === '') continue /* 作者非空才计入（空串 / 缺键不计）。 */
-      const sealKey =
-        text(row && row.sealId) || text(row && row.stamp_id) || text(row && row.seal_id)
-      if (sealKey === '') continue /* 无印章键 ⇒ 无法归属，不计入（不猜）。 */
-      seen.add(sealKey) /* 按印章键去重（同章多面同作者只 +1）。 */
+      if (author !== '' && sealKey !== '') seen.add(sealKey) /* 作者非空才计入；按印章键去重。 */
+      if (sealKey === '') continue /* 无印章键 ⇒ 无法归属任一章 / 无法归属作者，不计（不猜）。 */
+      const bucket = chapters.get(sealKey)
+      if (bucket) bucket.push(row)
+      else chapters.set(sealKey, [row])
     }
-    if (list.length < CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE) return seen.size /* 末窗不满 ⇒ 已扫尽。 */
+    if (list.length < CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE) return tally() /* 末窗不满 ⇒ 已扫尽。 */
     const last = list[list.length - 1]
     after = text(last && last._id)
-    /* 末窗仍满窗（可能还有行没扫到）⇒ 本计数**不可得**：返回 `null`，绝不回部分计数。 */
+    /* 末窗仍满窗（可能还有行没扫到）⇒ 两计数皆**不可得**：返回 `null`，绝不回部分计数。 */
     if (after === '' || index === CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS - 1) return null
   }
   return null
@@ -2961,8 +3003,9 @@ async function countAuthorSealWorks() {
 
 /**
  * **页头统计行增量计数**（`catalogStatsExtra`｜首页【邊款 N 面】＋ `/persons`【作品 N 枚】）。
+ * `edges` / `works` **共用同一次窗口扫描**（单点 `scanCatalogStatsCounts`；恒零写）。
  * @param {object} payload 载荷（**封闭**：非空对象 ⇒ `INVALID_VALUE` ＋ 零读）
- * @returns {Promise<{ok:true, edges:number, works:number|null}|
+ * @returns {Promise<{ok:true, edges:number|null, works:number|null}|
  *                   {ok:false, reason:string, message:string}>}
  */
 async function catalogStatsExtra(payload) {
@@ -2971,16 +3014,12 @@ async function catalogStatsExtra(payload) {
       return deny(REASONS.INVALID_VALUE, '此操作不接受任何參數；本次零讀取。')
     }
   }
-  const db = dbOf()
-  const ops = opsOf()
-  /* 两计数无因果依赖 ⇒ 并行（`edges` 的 `count` 与 `works` 的窗口扫描同批发起）。 */
-  const [edges, works] = await Promise.all([
-    countRows(db, ops.COLLECTIONS.faces, { kind: 'EDGE' }),
-    countAuthorSealWorks()
-  ])
+  /* 一次扫描同时出两数（原「两计数并行」语义由单扫描承担：同批同源、零第二次读）。 */
+  const scan = await scanCatalogStatsCounts()
   const num = (value) => (Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.floor(Number(value)) : 0)
-  /* `works` 的 `null`（窗口未耗尽）原样透出，**不得折成 0**。 */
-  return { ok: true, edges: num(edges), works: works === null ? null : num(works) }
+  /* 窗口未耗尽 ⇒ **两值皆 `null`**（原样透出，**不得折成 0**）。 */
+  if (scan === null) return { ok: true, edges: null, works: null }
+  return { ok: true, edges: num(scan.edges), works: num(scan.works) }
 }
 
 /**
@@ -3501,8 +3540,8 @@ module.exports = {
   /* 實物照片只读列表（本单 `PUBLIC_OPS` 7 → 8）：op 本体（薄委派 `lib/ops.js::listSealPhotoRows`；
      键面 / 过滤 / 排序 / 上限的真源在 `lib/ops.js`，此处零第二套）。 */
   listSealPhotos,
-  /* 页头统计行增量计数（本单 `PUBLIC_OPS` 8 → 9）：op 本体 ＋ `works` 冻结窗口常量
-     （每窗 1000 行 / 至多 20 窗；离线自检直接断言字面值）。 */
+  /* 页头统计行增量计数（本单 `PUBLIC_OPS` 8 → 9）：op 本体 ＋ `edges` / `works` **共用**的
+     冻结窗口常量（每窗 1000 行 / 至多 20 窗；离线自检直接断言字面值）。 */
   catalogStatsExtra,
   CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE,
   CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS,

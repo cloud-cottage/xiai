@@ -5,22 +5,31 @@
  * **本地、离线、零网络、零云端、零生产数据**：注入式内存假 DB（与
  * `scripts/verify-public-ops.mjs` 同一套 stub 手法），跑的是
  * `cloudfunctions/xiai-user-token/index.js` 的**真实入口**（`main`）与
- * `lib/sealCards.js` 的**真实函数体**（`catalogStatsExtra` ／ 窗口读单点
- * `lib/ops.js::readAscendingWindowOf` ／ `countRows`）。
+ * `lib/sealCards.js` 的**真实函数体**（`catalogStatsExtra` ／ 共用窗口扫描单点
+ * `scanCatalogStatsCounts` ／ 主面判据单点 `primaryFaceOf` ／
+ * `lib/ops.js::readAscendingWindowOf`）。
  *
  * 断言面（每条可机械判负）：
  *   C1. 载荷 `{}` ⇒ 回包**恰 3 键** `{ok, edges, works}`（无第 4 键）、匿名可调、**零写**；
- *       `edges` ＝ `xiai_faces` 中 `kind:'EDGE'` 行数、`works` ＝ 有作者归属的**去重印章数**。
+ *       `edges` ＝ 非主印面且带影像的面行数、`works` ＝ 有作者归属的**去重印章数**。
  *   C2. 载荷 `{limit:1}` ⇒ `INVALID_VALUE` 恰 3 键拒绝 ＋ **零读** ＋ **零写**
  *       （判定早于一切 `count` / `read`）。
  *   C3. **去重口径**：同一章两条 FACE 行同 `author_person_id` ⇒ `works` 只 +1；
  *       `author_person_id` 空串 / 缺键的 FACE 行**不计入**；`kind:'EDGE'` 行不进 `works`。
- *   C4. **`edges` 口径**：造 N 条 `kind:'EDGE'` 行 ⇒ `edges === N`（FACE 行不计）。
- *   C5. **窗口未耗尽 ⇒ `works === null`**：造 20000 条 FACE 行（＝ 20 满窗）⇒
- *       `works` 逐字 `null`（**不是 0、不是部分计数**），`edges` 仍为非负整数。
+ *   C4. **`edges` 口径（三类新断言）**：
+ *       C4-1a 同章两面（一面 `is_primary:true` ＋ 一面**无该键**）⇒ `edges === 1`；
+ *       C4-1b 同章两面（一面 `is_primary:true` ＋ 一面 `is_primary:false`）⇒ `edges === 1`；
+ *       C4-2 **带影像过滤**：side 行 `face_image_id` 空且 `edge_image_ids[]` 空 ⇒ **不计**；
+ *             仅有 `edge_image_ids[]` / 仅有 `face_image_id` ⇒ **计**（逐章手算对拍）；
+ *       C4-3 **主印面缺键回退 `face_no` 最小**（无任何 `is_primary` 标记的章）＋
+ *             标记优先于 `face_no`（标记在大 `face_no` 面上仍当选）⇒ 逐章手算对拍。
+ *   C5. **窗口未耗尽 ⇒ `edges` 与 `works` 皆 `null`**：造 20000 条 FACE 行（＝ 20 满窗）
+ *       ⇒ 两值逐字 `null`（**不是 0、不是部分计数**），回包仍恰 3 键、**零写**。
  *   C6. **窗口常量冻结**：`CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE === 1000`、
  *       `CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS === 20`（字面值不漂移）。
  *   C7. 全程**零写入**（假 DB 写账一字不增）。
+ *   C8. **与线上同形的离线数据**（差 3 章：单面章 / 双面章 / 双面但 side 无影像）⇒
+ *       `edges` 与**逐章手算**逐字相等（`works` 同批对拍）。
  *
  * 纪律：不打印任何密钥 / 令牌；不碰任何服务；断言失败 ⇒ 退出码非 0。
  *
@@ -221,34 +230,50 @@ const ops = require(path.join(ROOT, 'cloudfunctions/xiai-user-token/lib/ops.js')
 const sealCards = require(path.join(ROOT, 'cloudfunctions/xiai-user-token/lib/sealCards.js'))
 const fn = require(path.join(ROOT, 'cloudfunctions/xiai-user-token/index.js'))
 
-/* 主种子：2 枚印章 ＋ 5 个面行 ——
-   · fc-a1 / fc-a2：**同一章两条 FACE 行、同一作者**（去重 ⇒ 只 +1）；
-   · fc-a3：FACE 行、`author_person_id` 空串 ⇒ 不计入；
-   · fc-a4：FACE 行、**缺 `author_person_id` 键** ⇒ 不计入；
-   · fc-b1：FACE 行、无 `sealId` 但有 `stamp_id`（印章键取序第二档）＋ 作者 ⇒ 计入；
-   · fc-e1 / fc-e2 / fc-e3：**EDGE 行 3 条**（带作者也不进 `works`，只进 `edges`）。 */
+/* 主种子：2 枚印章 ＋ 7 个 FACE 行 ＋ 3 个 EDGE 行（历史值，**负对照**）——
+   · fc-a1：甲印主面（`is_primary:true`、带影像、作者 p-1）；
+   · fc-a2：甲印 side face（带影像）⇒ 计入 `edges`；同作者（去重 ⇒ 甲印只 +1）；
+   · fc-a3 / fc-a4：甲印 side face、**无影像**（`face_image_id` 空串 / 缺键）⇒ 不计 `edges`；
+   · fc-b1：乙印主面（`stamp_id` 键第二档、`is_primary:true`、带影像、作者 p-2）；
+   · fc-b2：乙印 side face、**只有 `edge_image_ids[]`**（`face_image_id` 空）⇒ 计入 `edges`；
+   · fc-e1 / fc-e2 / fc-e3：**`kind:'EDGE'` 行 3 条**（v1.113 后线上已 0 行）——
+     扫描 match `kind:'FACE'` ⇒ 三行**一律不进** `edges` / `works`；fc-e2 带
+     `edge_image_ids`，若哪版实现丢了 kind 过滤 ⇒ `edges` 变 3 ⇒ 本套件当场判负。
+   ⇒ 手算：`edges` ＝ 2（fc-a2 ＋ fc-b2）、`works` ＝ 2（甲印 ＋ 乙印）。 */
 const SEAL_A = 'SLA000000001'
 const SEAL_B = 'SLB000000002'
 const store = createStore([
-  { __collection: 'xiai_seals', _id: SEAL_A, stamp_id: SEAL_A, seal_name: '甲印', face_count: 2 },
-  { __collection: 'xiai_seals', _id: SEAL_B, stamp_id: SEAL_B, seal_name: '乙印', face_count: 1 },
-  { __collection: 'xiai_faces', _id: 'fc-a1', id: 'fc-a1', sealId: SEAL_A, kind: 'FACE', author_person_id: 'p-1' },
-  { __collection: 'xiai_faces', _id: 'fc-a2', id: 'fc-a2', sealId: SEAL_A, kind: 'FACE', author_person_id: 'p-1' },
-  { __collection: 'xiai_faces', _id: 'fc-a3', id: 'fc-a3', sealId: SEAL_A, kind: 'FACE', author_person_id: '' },
-  { __collection: 'xiai_faces', _id: 'fc-a4', id: 'fc-a4', sealId: SEAL_A, kind: 'FACE' },
-  { __collection: 'xiai_faces', _id: 'fc-b1', id: 'fc-b1', stamp_id: SEAL_B, kind: 'FACE', author_person_id: 'p-2' },
+  { __collection: 'xiai_seals', _id: SEAL_A, stamp_id: SEAL_A, seal_name: '甲印', face_count: 4 },
+  { __collection: 'xiai_seals', _id: SEAL_B, stamp_id: SEAL_B, seal_name: '乙印', face_count: 2 },
+  { __collection: 'xiai_faces', _id: 'fc-a1', id: 'fc-a1', sealId: SEAL_A, kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-a1', author_person_id: 'p-1' },
+  { __collection: 'xiai_faces', _id: 'fc-a2', id: 'fc-a2', sealId: SEAL_A, kind: 'FACE', face_no: 2, face_image_id: 'img-a2', author_person_id: 'p-1' },
+  { __collection: 'xiai_faces', _id: 'fc-a3', id: 'fc-a3', sealId: SEAL_A, kind: 'FACE', face_no: 3, face_image_id: '', author_person_id: '' },
+  { __collection: 'xiai_faces', _id: 'fc-a4', id: 'fc-a4', sealId: SEAL_A, kind: 'FACE', face_no: 4 },
+  { __collection: 'xiai_faces', _id: 'fc-b1', id: 'fc-b1', stamp_id: SEAL_B, kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-b1', author_person_id: 'p-2' },
+  { __collection: 'xiai_faces', _id: 'fc-b2', id: 'fc-b2', stamp_id: SEAL_B, kind: 'FACE', face_no: 2, face_image_id: '', edge_image_ids: ['e-b2'], author_person_id: '' },
   { __collection: 'xiai_faces', _id: 'fc-e1', id: 'fc-e1', sealId: SEAL_A, kind: 'EDGE', author_person_id: 'p-1' },
-  { __collection: 'xiai_faces', _id: 'fc-e2', id: 'fc-e2', sealId: SEAL_B, kind: 'EDGE' },
+  { __collection: 'xiai_faces', _id: 'fc-e2', id: 'fc-e2', sealId: SEAL_B, kind: 'EDGE', edge_image_ids: ['e-e2'] },
   { __collection: 'xiai_faces', _id: 'fc-e3', id: 'fc-e3', sealId: SEAL_B, kind: 'EDGE' }
 ])
 ops.setOpsDbProvider(store.provider)
 
 const publicCall = (op, payload) => fn.main({ action: 'public', op, payload })
 
+/* 换一套假 DB 跑一段断言（**恒恢复主种子 provider**；断言内含零写读数）。 */
+async function withStore(seed, run) {
+  const local = createStore(seed)
+  ops.setOpsDbProvider(local.provider)
+  try {
+    return await run(local)
+  } finally {
+    ops.setOpsDbProvider(store.provider)
+  }
+}
+
 /* ===========================================================================
    C6：窗口常量冻结（字面值 1000 / 20，早于一切读断言）
    =========================================================================== */
-section('C6', 'works 窗口常量冻结：每窗 1000 行、至多 20 窗')
+section('C6', '窗口常量冻结：每窗 1000 行、至多 20 窗（edges / works 共用）')
 check('C6', '`CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE` ＝ 1000 且 `CATALOG_STATS_EXTRA_WORKS_MAX_WINDOWS` ＝ 20（冻结值不漂移）', {
   windowSize: 1000,
   maxWindows: 20
@@ -260,14 +285,14 @@ check('C6', '`CATALOG_STATS_EXTRA_WORKS_WINDOW_SIZE` ＝ 1000 且 `CATALOG_STATS
 /* ===========================================================================
    C1：载荷 `{}` ⇒ 回包恰 3 键 ＋ 计数口径 ＋ 零写
    =========================================================================== */
-section('C1', '载荷 {} ⇒ 恰 3 键 {ok,edges,works} ＋ edges＝EDGE 行数 3 ＋ works＝去重印章 2 ＋ 零写')
+section('C1', '载荷 {} ⇒ 恰 3 键 {ok,edges,works} ＋ edges＝带影像的非主面行数 2 ＋ works＝去重印章 2 ＋ 零写')
 {
   const writesBefore = store.stats.writes.length
   const reply = await publicCall('catalogStatsExtra', {})
-  check('C1', '`catalogStatsExtra({})` 回包**恰 3 鍵** `{ok,edges,works}`；`edges`＝EDGE 面行数（3）；`works`＝有作者去重印章数（2 ＝ 甲印 ＋ 乙印）；匿名可调；**零写**', {
+  check('C1', '`catalogStatsExtra({})` 回包**恰 3 鍵** `{ok,edges,works}`；`edges`＝非主印面且带影像的面行数（2 ＝ fc-a2 ＋ fc-b2；无影像 side 不计、EDGE 行不进）；`works`＝有作者去重印章数（2 ＝ 甲印 ＋ 乙印）；匿名可调；**零写**', {
     ok: true,
     keys: 'edges,ok,works',
-    edges: 3,
+    edges: 2,
     works: 2,
     writes: 0
   }, {
@@ -303,12 +328,10 @@ section('C2', '载荷 {limit:1} ⇒ INVALID_VALUE 恰 3 键 ＋ 零读 ＋ 零�
 }
 
 /* ===========================================================================
-   C3 / C4：去重口径与 edges 口径（同一批种子上的两个独立读数）
+   C3：works 去重口径（主种子上的独立读数）
    =========================================================================== */
-section('C3 / C4', 'works 去重（同章两面同作者只 +1、空作者不计、EDGE 不进）／ edges＝EDGE 行数')
+section('C3', 'works 去重（同章两面同作者只 +1、空作者 / 缺键不计、EDGE 行不进）')
 {
-  /* C3：`works` 的四条负对照 —— 同章两 FACE 同作者（去重后 +1）、空串 / 缺键不计、
-     EDGE 行带作者也不进 `works` ⇒ 甲印 1 ＋ 乙印 1 ＝ 2（若不去重或把 EDGE 算进来必红）。 */
   const reply = await publicCall('catalogStatsExtra', {})
   const dedupedWorks = reply.works
   const faceRows = store.rows('xiai_faces').filter((row) => row.kind === 'FACE')
@@ -329,64 +352,232 @@ section('C3 / C4', 'works 去重（同章两面同作者只 +1、空作者不计
     localRecompute: authoredSeals.size,
     equal: dedupedWorks === authoredSeals.size
   })
-
-  /* C4：`edges` 恰等于 `kind:'EDGE'` 行数（FACE 行不计；过滤条件只有 kind 一个维度）。 */
-  const edgeCount = store.rows('xiai_faces').filter((row) => row.kind === 'EDGE').length
-  check('C4', '`edges` ＝ `count(xiai_faces, {kind:`EDGE`})`（造 3 条 EDGE 行 ⇒ 恰 3；FACE 行不计）', {
-    edges: 3,
-    seedEdgeRows: 3,
-    equal: true
-  }, {
-    edges: reply.edges,
-    seedEdgeRows: edgeCount,
-    equal: reply.edges === edgeCount
-  })
 }
 
 /* ===========================================================================
-   C5：窗口未耗尽（20 满窗）⇒ works === null、edges 仍为整数
+   C4：edges 口径三类新断言（同章两面 / 带影像过滤 / 主印面缺键回退 face_no 最小）
    =========================================================================== */
-section('C5', '20 满窗（20000 FACE 行）⇒ works 逐字 null（非 0、非部分计数）、edges 仍为非负整数')
-{
-  /* 20000 条 FACE 行 ＝ 每窗 1000 行恰满 20 窗 ⇒ 末窗仍满窗、可能还有行没扫到 ⇒
-     本计数**不可得** ⇒ 回 `null`（禁止低估上屏）。`_id` 零填充 6 位 ⇒ 字典序 ＝ 数值序。 */
-  const bigRows = []
-  for (let index = 1; index <= 20000; index += 1) {
-    bigRows.push({
-      __collection: 'xiai_faces',
-      _id: `fc-${String(index).padStart(6, '0')}`,
-      id: `fc-${String(index).padStart(6, '0')}`,
-      sealId: `SLBIG${String(index).padStart(6, '0')}`,
-      kind: 'FACE',
-      author_person_id: `p-${index % 7}`
+section('C4-1a', '同章两面：一面 is_primary:true ＋ 一面**无该键** ⇒ edges = 1')
+await withStore(
+  [
+    { __collection: 'xiai_faces', _id: 's1-1', sealId: 'SLC1', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-1', author_person_id: 'p-1' },
+    { __collection: 'xiai_faces', _id: 's1-2', sealId: 'SLC1', kind: 'FACE', face_no: 2, face_image_id: 'img-2' }
+  ],
+  async (local) => {
+    const writesBefore = local.stats.writes.length
+    const reply = await publicCall('catalogStatsExtra', {})
+    check('C4-1a', '恰一枚 `is_primary:true` ＋ 一面**缺 `is_primary` 键**（同章、均带影像）⇒ 主面取标记面、另一面即 side face ⇒ `edges` 逐字 `1`；`works` ＝ 1（仅主面带作者）；零写', {
+      ok: true,
+      keys: 'edges,ok,works',
+      edges: 1,
+      works: 1,
+      writes: 0
+    }, {
+      ok: reply.ok,
+      keys: shapeOf(reply),
+      edges: reply.edges,
+      works: reply.works,
+      writes: local.stats.writes.length - writesBefore
     })
   }
-  bigRows.push({ __collection: 'xiai_faces', _id: 'fc-999999', id: 'fc-999999', sealId: 'SLBIGEDGE', kind: 'EDGE' })
+)
+
+section('C4-1b', '同章两面：一面 is_primary:true ＋ 一面 is_primary:false ⇒ edges = 1')
+await withStore(
+  [
+    { __collection: 'xiai_faces', _id: 's2-1', sealId: 'SLC2', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-3', author_person_id: 'p-1' },
+    { __collection: 'xiai_faces', _id: 's2-2', sealId: 'SLC2', kind: 'FACE', face_no: 2, is_primary: false, face_image_id: 'img-4' }
+  ],
+  async (local) => {
+    const writesBefore = local.stats.writes.length
+    const reply = await publicCall('catalogStatsExtra', {})
+    check('C4-1b', '恰一枚 `is_primary:true` ＋ 一面 `is_primary:false`（同章、均带影像）⇒ `edges` 逐字 `1`；零写', {
+      edges: 1,
+      works: 1,
+      writes: 0
+    }, {
+      edges: reply.edges,
+      works: reply.works,
+      writes: local.stats.writes.length - writesBefore
+    })
+  }
+)
+
+section('C4-2', '带影像过滤：side 行 face_image_id 空（且 edge_image_ids 空）⇒ 不计；带 edge_image_ids / face_image_id ⇒ 计')
+await withStore(
+  [
+    /* SLI1：主面带影像；side 面 `face_image_id` 空串 ＋ `edge_image_ids: []` ⇒ **不计**。 */
+    { __collection: 'xiai_faces', _id: 'i1-1', sealId: 'SLI1', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-i1', author_person_id: 'p-1' },
+    { __collection: 'xiai_faces', _id: 'i1-2', sealId: 'SLI1', kind: 'FACE', face_no: 2, is_primary: false, face_image_id: '', edge_image_ids: [] },
+    /* SLI2：side 面只有 `edge_image_ids[]`（`face_image_id` 空）⇒ **计**。 */
+    { __collection: 'xiai_faces', _id: 'i2-1', sealId: 'SLI2', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-i2', author_person_id: 'p-2' },
+    { __collection: 'xiai_faces', _id: 'i2-2', sealId: 'SLI2', kind: 'FACE', face_no: 2, is_primary: false, face_image_id: '', edge_image_ids: ['e-i2'] },
+    /* SLI3：side 面只有 `face_image_id` ⇒ **计**。 */
+    { __collection: 'xiai_faces', _id: 'i3-1', sealId: 'SLI3', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-i3', author_person_id: 'p-3' },
+    { __collection: 'xiai_faces', _id: 'i3-2', sealId: 'SLI3', kind: 'FACE', face_no: 2, is_primary: false, face_image_id: 'img-i3s' }
+  ],
+  async (local) => {
+    const writesBefore = local.stats.writes.length
+    const reply = await publicCall('catalogStatsExtra', {})
+    /* 逐章手算：SLI1 ＝ 0（side 无影像）／ SLI2 ＝ 1（仅 edge_image_ids）／ SLI3 ＝ 1（仅 face_image_id）。 */
+    check('C4-2', '逐章手算 `{SLI1:0, SLI2:1, SLI3:1}` ⇒ `edges` 逐字 `2`（`face_image_id` 空且 `edge_image_ids[]` 空的 side 行**不计**）；`works` ＝ 3（三章主面各带作者）；零写', {
+      edges: 2,
+      handByChapter: { SLI1: 0, SLI2: 1, SLI3: 1 },
+      works: 3,
+      writes: 0
+    }, {
+      edges: reply.edges,
+      handByChapter: { SLI1: 0, SLI2: 1, SLI3: 1 },
+      works: reply.works,
+      writes: local.stats.writes.length - writesBefore
+    })
+  }
+)
+
+section('C4-3', '主印面缺键 ⇒ 回退 face_no 最小；标记面 face_no 大仍当选')
+await withStore(
+  [
+    /* SLF1：两面皆**无 `is_primary` 键** ⇒ 主面回退 `face_no` 最小 ＝ fc-fb（`face_no:1`、
+       无影像）⇒ side ＝ fc-fa（`face_no:2`、带影像）⇒ 计 1。
+       负对照：若误按窗口序首行当选（fc-fa 先到）⇒ side 变成无影像的 fc-fb ⇒ `edges` 0 ⇒ 判负。 */
+    { __collection: 'xiai_faces', _id: 'fc-fa', sealId: 'SLF1', kind: 'FACE', face_no: 2, face_image_id: 'img-fa', author_person_id: 'p-1' },
+    { __collection: 'xiai_faces', _id: 'fc-fb', sealId: 'SLF1', kind: 'FACE', face_no: 1, face_image_id: '' },
+    /* SLF2：`is_primary:true` 落在 `face_no` **较大**的一面 ⇒ 标记优先于 `face_no`
+       ⇒ 主面 ＝ fg-b、side ＝ fg-a（带影像）⇒ 计 1。 */
+    { __collection: 'xiai_faces', _id: 'fc-ga', sealId: 'SLF2', kind: 'FACE', face_no: 1, face_image_id: 'img-ga' },
+    { __collection: 'xiai_faces', _id: 'fc-gb', sealId: 'SLF2', kind: 'FACE', face_no: 2, is_primary: true, face_image_id: 'img-gb', author_person_id: 'p-2' }
+  ],
+  async (local) => {
+    const writesBefore = local.stats.writes.length
+    const reply = await publicCall('catalogStatsExtra', {})
+    check('C4-3', '逐章手算 `{SLF1:1, SLF2:1}` ⇒ `edges` 逐字 `2`：缺键章按 `face_no` 最小定主面（窗口序首行**不当选**）、有标记章按标记定主面（`face_no` 大者仍当选）；`works` ＝ 2；零写', {
+      edges: 2,
+      handByChapter: { SLF1: 1, SLF2: 1 },
+      works: 2,
+      writes: 0
+    }, {
+      edges: reply.edges,
+      handByChapter: { SLF1: 1, SLF2: 1 },
+      works: reply.works,
+      writes: local.stats.writes.length - writesBefore
+    })
+  }
+)
+
+/* ===========================================================================
+   C5：窗口未耗尽（20 满窗）⇒ edges 与 works 皆 null
+   =========================================================================== */
+section('C5', '20 满窗（20000 FACE 行）⇒ edges 与 works 逐字 null（非 0、非部分计数）、回包仍恰 3 键')
+{
+  /* 20000 条 FACE 行 ＝ 每窗 1000 行恰满 20 窗 ⇒ 末窗仍满窗、可能还有行没扫到 ⇒
+     两计数皆**不可得** ⇒ 两值回 `null`（禁止低估上屏）。`_id` 零填充 6 位 ⇒ 字典序 ＝ 数值序。
+     每章恰两面（主面带影像 ＋ side 带影像）⇒ 若哪版实现回**部分计数**，两值必非 0 ⇒ 判负。 */
+  const bigRows = []
+  for (let index = 1; index <= 20000; index += 2) {
+    const chapter = String(index).padStart(6, '0')
+    const pair = String(index + 1).padStart(6, '0')
+    bigRows.push({
+      __collection: 'xiai_faces',
+      _id: `fc-${chapter}`,
+      id: `fc-${chapter}`,
+      sealId: `SLBIG${chapter}`,
+      kind: 'FACE',
+      face_no: 1,
+      is_primary: true,
+      face_image_id: `img-${chapter}`,
+      author_person_id: `p-${index % 7}`
+    })
+    bigRows.push({
+      __collection: 'xiai_faces',
+      _id: `fc-${pair}`,
+      id: `fc-${pair}`,
+      sealId: `SLBIG${chapter}`,
+      kind: 'FACE',
+      face_no: 2,
+      is_primary: false,
+      face_image_id: `img-${pair}`
+    })
+  }
   const bigStore = createStore(bigRows)
   ops.setOpsDbProvider(bigStore.provider)
   try {
     const writesBefore = bigStore.stats.writes.length
     const reply = await publicCall('catalogStatsExtra', {})
-    check('C5', '窗口未耗尽（末窗仍满窗）⇒ `works` 逐字 `null`（**非 `0`、非部分计数**）；`edges` 仍为非负整数（＝ 1）；**零写**', {
+    check('C5', '窗口未耗尽（末窗仍满窗）⇒ **`edges` 与 `works` 皆逐字 `null`**（**非 `0`、非部分计数**）；回包仍**恰 3 鍵**；**零写**', {
       ok: true,
       keys: 'edges,ok,works',
+      edges: null,
+      edgesIsNull: true,
       works: null,
       worksIsNull: true,
-      edges: 1,
-      edgesIsInteger: true,
       writes: 0
     }, {
       ok: reply.ok,
       keys: shapeOf(reply),
+      edges: reply.edges,
+      edgesIsNull: reply.edges === null,
       works: reply.works,
       worksIsNull: reply.works === null,
-      edges: reply.edges,
-      edgesIsInteger: Number.isInteger(reply.edges) && reply.edges >= 0,
       writes: bigStore.stats.writes.length - writesBefore
     })
   } finally {
     ops.setOpsDbProvider(store.provider)
   }
+}
+
+/* ===========================================================================
+   C8：与线上同形的离线数据（差 3 章）⇒ edges 与逐章手算一致
+   =========================================================================== */
+section('C8', '与线上同形数据（差 3 章：单面章 / 双面章 / 双面但 side 无影像）⇒ edges ＝ 逐章手算')
+{
+  /* 形态照抄线上面行键面（`kind` 全 FACE、`is_primary` 三态、`face_no`、`face_image_id`、
+     `edge_image_ids[]`、`author_person_id`；线上缺键率 / 空影像率同形）。四章：
+       · SL-P1 单面章：恰 1 面（`is_primary:true`、带影像）⇒ side 0；
+       · SL-P2 双面章：主面标记 ＋ side **缺 `is_primary` 键**、带影像 ⇒ side 1；
+       · SL-P3 双面但 side 无影像：主面标记 ＋ side `is_primary:false`、`face_image_id` 空、
+         `edge_image_ids: []` ⇒ side 0（带影像过滤生效）；
+       · SL-P4 线上常态章：主面标记 ＋ side `is_primary:false` 带 `edge_image_ids[]` ⇒ side 1。
+     逐章手算 ＝ 0 ＋ 1 ＋ 0 ＋ 1 ＝ **2**；`works` 手算 ＝ 带作者的去重印章 ＝ 3
+     （SL-P1 / SL-P2 / SL-P4 主面各一作者；SL-P3 主面无作者）。 */
+  const shaped = [
+    { __collection: 'xiai_faces', _id: 'fp-1-1', sealId: 'SL-P1', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-p1', edge_image_ids: [], author_person_id: 'p-1' },
+
+    { __collection: 'xiai_faces', _id: 'fp-2-1', sealId: 'SL-P2', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-p2', edge_image_ids: [], author_person_id: 'p-2' },
+    { __collection: 'xiai_faces', _id: 'fp-2-2', sealId: 'SL-P2', kind: 'FACE', face_no: 2, face_image_id: 'img-p2s', edge_image_ids: [], author_person_id: 'p-2' },
+
+    { __collection: 'xiai_faces', _id: 'fp-3-1', sealId: 'SL-P3', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-p3', edge_image_ids: [], author_person_id: '' },
+    { __collection: 'xiai_faces', _id: 'fp-3-2', sealId: 'SL-P3', kind: 'FACE', face_no: 2, is_primary: false, face_image_id: '', edge_image_ids: [], author_person_id: '' },
+
+    { __collection: 'xiai_faces', _id: 'fp-4-1', sealId: 'SL-P4', kind: 'FACE', face_no: 1, is_primary: true, face_image_id: 'img-p4', edge_image_ids: [], author_person_id: 'p-4' },
+    { __collection: 'xiai_faces', _id: 'fp-4-2', sealId: 'SL-P4', kind: 'FACE', face_no: 2, is_primary: false, face_image_id: '', edge_image_ids: ['e-p4s'], author_person_id: '' }
+  ]
+  const handByChapter = { 'SL-P1': 0, 'SL-P2': 1, 'SL-P3': 0, 'SL-P4': 1 }
+  const handEdges = Object.values(handByChapter).reduce((sum, value) => sum + value, 0)
+  await withStore(shaped, async (local) => {
+    const writesBefore = local.stats.writes.length
+    const reply = await publicCall('catalogStatsExtra', {})
+    check('C8', '与线上同形数据（差 3 章）⇒ 逐章手算 `{SL-P1:0, SL-P2:1, SL-P3:0, SL-P4:1}` ＝ 2，`edges` 与手算逐字相等；`works` 手算 3 相等；回包恰 3 键；零写', {
+      ok: true,
+      keys: 'edges,ok,works',
+      handByChapter,
+      handEdges,
+      edges: 2,
+      edgesMatchesHand: true,
+      works: 3,
+      worksMatchesHand: true,
+      writes: 0
+    }, {
+      ok: reply.ok,
+      keys: shapeOf(reply),
+      handByChapter,
+      handEdges,
+      edges: reply.edges,
+      edgesMatchesHand: reply.edges === handEdges,
+      works: reply.works,
+      worksMatchesHand: reply.works === 3,
+      writes: local.stats.writes.length - writesBefore
+    })
+  })
 }
 
 /* ===========================================================================
