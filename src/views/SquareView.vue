@@ -12,8 +12,10 @@ import UploadSealDialog from '../components/UploadSealDialog.vue'
 import SealFolderPicker from '../components/SealFolderPicker.vue'
 /* 管理员专属入口按钮的角标（唯一实现；配 `.btn--admin` 虚线轮廓）。 */
 import AdminBadge from '../components/AdminBadge.vue'
-/* 頁頭統計行**單點**（全站唯一實現；spec §3.110.2）。 */
-import PageStats from '../components/PageStats.vue'
+/* **頁頭輪播統計**（本單）：把本頁 `statsItems` 發布到 `square` 路由名（頁頭輪播渲染）。
+   緩存（24h localStorage）未過期 ⇒ `loadCatalogStats` 直接跳過兩個只為統計行的取數口
+   （`catalogStats` ＋ `catalogStatsExtra`）。 */
+import { publishHeaderStats, clearHeaderStats, isHeaderStatsCacheFresh } from '../services/headerStats.js'
 /* **識別編碼精確查**（§5）：服務層單點（decode ⇒ 按 `no` 等值匹配；查無即「查無此印」）。
    編碼入口已上收**頁頭單框雙態搜索**（`HeaderSearch`）—— 本頁只按 `route.query.code` 精確查，
    不再另設獨立 OTP 控件（全站唯一入口，任何頁面可用、鏈接可分享）。 */
@@ -315,6 +317,10 @@ const statsItems = computed(() => {
  * 絕不把「讀不到」上屏成「庫存為零」。兩計數無因果依賴 ⇒ 並行發起。
  */
 async function loadCatalogStats() {
+  /* 緩存（24h localStorage）未過期 ⇒ 兩個**只為統計行**的取數口（`catalogStats` ＋
+     `catalogStatsExtra`）都不發（本單主要收益）；頁頭輪播直接用緩存渲染。
+     緩存缺失 / 過期 ⇒ 照常發、渲染、回寫緩存（見 `publishHeaderStats('square', …)`）。 */
+  if (isHeaderStatsCacheFresh('square')) return
   const [sealStats, extraStats] = await Promise.all([
     sealCards.catalogStats().catch(() => null),
     sealCards.catalogStatsExtra().catch(() => null)
@@ -323,6 +329,11 @@ async function loadCatalogStats() {
   statsExtra.value = extraStats
 }
 watch(dataVersion, () => { void loadCatalogStats() })
+
+/* 頁頭輪播統計（本單）：`statsItems` 落定後發布到 `square`；卸載清除。
+   未落定（`stats=null` ⇒ 空 / 取數失敗）⇒ 不發布 ⇒ 顯示層回落緩存值；無緩存 ⇒ 整塊不渲染。 */
+watch(statsItems, (items) => publishHeaderStats('square', items), { immediate: true })
+onBeforeUnmount(() => clearHeaderStats('square'))
 
 onMounted(() => {
   void loadCatalogStats()
@@ -648,7 +659,6 @@ async function confirmClearLocal() {
       <div>
         <h1>璽印匯類</h1>
         <p>歷代印章與印面彙集於此，可按朝代、印面內容、印面風格與大類篩選，亦可查看印面詳情。</p>
-        <PageStats v-if="statsItems.length" :items="statsItems" data-page-stats="seal" data-catalog-stats />
       </div>
       <button
         v-if="canUploadSeal"

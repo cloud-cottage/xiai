@@ -1,13 +1,14 @@
-
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { sealGlyph } from '../utils/format.js'
 import { seals, corrections, imageFaces, sealCards } from '../services/index.js'
+import { useRouter } from 'vue-router'
 
 const props = defineProps({
   seal: { type: Object, required: true }
 })
 const emit = defineEmits(['download', 'save'])
+const router = useRouter()
 
 const glyph = computed(() => sealGlyph(props.seal.seal_name))
 /* r2：显示名单点（采纳值 → 原始 `seal_name` →「佚名」），与详情页 / 属性表同源。 */
@@ -17,7 +18,25 @@ const currentText = computed(() => corrections.resolveSealDisplayName(props.seal
    卡片**不读**裸 `seal.author`（那会绕过引用型、长出第二套名表）。 */
 const authorName = computed(() => corrections.resolveAuthorDisplayName(props.seal))
 
-/* ============================================================================
+/* **整卡可點進詳情（v1.146）**：刪掉「查看詳情」按鈕後，卡片根 `<article>` 承擔導航。
+   · `goDetail`：點擊卡片空白處 ⇒ 進詳情；點到卡片內既有的 `<a>`（縮略圖 / 標題）或
+     `<button>`（存入雲盤 / 下載高清原圖）⇒ **不重複 push**——`event.target.closest('a, button')`
+     命中即返回，由該元素自身完成**唯一一次**導航 / 觸發 emit（否則一次點擊會 push 兩次）。
+   · `onKeydown`：卡片聚焦時 Enter / Space 進詳情；若焦點落在內部 `<a>` / `<button>` 上 ⇒
+     不攔截、不 `preventDefault`，讓連結 / 按鈕自己的鍵盤行為生效（**不**用 `.prevent` 修飾符——
+     那會連帶擋掉內部按鈕的 Space 啟動）。 */
+function goDetail(event) {
+  if (event.target.closest('a, button')) return
+  router.push({ name: 'seal-detail', params: { id: props.seal.stamp_id } })
+}
+function onKeydown(event) {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  if (event.target.closest('a, button')) return
+  event.preventDefault()
+  router.push({ name: 'seal-detail', params: { id: props.seal.stamp_id } })
+}
+
+/* ============================================================================ \
    **兩種卡來源（本單｜分頁卡片 vs 本機行）**
    ----------------------------------------------------------------------------
    · `card` 形態 ＝ 雲端分頁回包的 16 鍵行：封面**只**用 `thumb_key` / `display_key`
@@ -248,7 +267,14 @@ onBeforeUnmount(revokeThumb)
 </script>
 
 <template>
-  <article class="seal-card">
+  <article
+    class="seal-card"
+    role="link"
+    tabindex="0"
+    :aria-label="`查看印章詳情：${currentText}`"
+    @click="goDetail"
+    @keydown="onKeydown"
+  >
     <router-link class="seal-card__thumb" :to="{ name: 'seal-detail', params: { id: seal.stamp_id } }">
       <!-- 縮略圖 = **單件**（規範 §3.27.6：256 長邊單件 WebP、不經切分內核）。
            卡片形態：`thumb_key` → `display_key` → **原始件** → 本地占位圖（四級回落，`@error` 是**運行時**那一半）；
@@ -271,6 +297,9 @@ onBeforeUnmount(revokeThumb)
 
     <div class="seal-card__body">
       <div class="seal-card__tags">
+        <!-- 作者 tag（視覺加重，置於 tags 首位）：實底反白，與 `--era`（品牌紅實底）、
+             `--multi`（金描邊）三者在觀感上可區分；「佚名」照常渲染（一致性優先）。 -->
+        <span class="seal-card__tag seal-card__tag--author">{{ authorName }}</span>
         <span class="seal-card__tag seal-card__tag--era">{{ seal.dynasty }}</span>
         <span class="seal-card__tag">{{ contentTag }}</span>
         <span v-if="isMultiFace" class="seal-card__tag seal-card__tag--multi">多面</span>
@@ -284,14 +313,6 @@ onBeforeUnmount(revokeThumb)
 
       <dl class="seal-card__meta">
         <div>
-          <dt>當前印文</dt>
-          <dd>{{ currentText }}</dd>
-        </div>
-        <div>
-          <dt>作者</dt>
-          <dd>{{ authorName }}</dd>
-        </div>
-        <div>
           <dt>編號</dt>
           <dd>{{ seal.stamp_id }}</dd>
         </div>
@@ -299,24 +320,24 @@ onBeforeUnmount(revokeThumb)
     </div>
 
     <div class="seal-card__foot">
-      <router-link class="btn btn--ghost" :to="{ name: 'seal-detail', params: { id: seal.stamp_id } }">
-        查看詳情
-      </router-link>
       <!-- 保存入口①：卡片内一键式按钮（v1.21 新增｜规范 §3.21.4 / §3.21.11）。
            未登錄点击由 `SquareView` 给逐字引导并跳 `/login`（带 `redirect`）。
-           本按钮属**普通用户入口**，**不挂** `data-admin-action`（两族职责分开）。 -->
-      <button
-        class="btn btn--ghost"
-        type="button"
-        data-drive-action="save-seal"
-        @click="emit('save', seal)"
-      >
-        存入雲盤
-      </button>
+           本按钮属**普通用户入口**，**不挂** `data-admin-action`（两族职责分开）。
+           v1.146：視覺升級為 `btn--primary`（整卡可點進詳情後，「存入雲盤」成主操作）；
+           `@click.stop` 阻止冒泡到卡片根的 `goDetail`（功能按鈕不得跳詳情）。 -->
       <button
         class="btn btn--primary"
         type="button"
-        @click="emit('download', seal)"
+        data-drive-action="save-seal"
+        @click.stop="emit('save', seal)"
+      >
+        存入雲盤
+      </button>
+      <!-- v1.146：視覺降級為 `btn--ghost`（主操作讓位給「存入雲盤」）；`@click.stop` 同上。 -->
+      <button
+        class="btn btn--ghost"
+        type="button"
+        @click.stop="emit('download', seal)"
       >
         下載高清原圖
       </button>
@@ -332,10 +353,18 @@ onBeforeUnmount(revokeThumb)
   border: 1px solid var(--slot-card-line);
   border-radius: var(--r-lg);
   overflow: hidden;
+  cursor: pointer;
 }
 
 .seal-card:hover {
   box-shadow: var(--shadow-2);
+}
+
+/* 整卡可點：鍵盤聚焦時的焦點環（用既有 `--focus-ring` 令牌，不新造色值；
+   `overflow: hidden` 不裁剪元素自身的 box-shadow ⇒ 焦點環可見）。 */
+.seal-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .seal-card__thumb {
@@ -390,6 +419,13 @@ onBeforeUnmount(revokeThumb)
   border-radius: var(--r-sm);
   color: var(--slot-chip-text);
   font-size: var(--t-xs);
+}
+
+.seal-card__tag--author {
+  background: var(--slot-card-title-text);
+  color: var(--slot-card-bg);
+  border-color: var(--slot-card-title-text);
+  font-weight: 600;
 }
 
 .seal-card__tag--era {

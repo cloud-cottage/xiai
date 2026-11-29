@@ -30,15 +30,17 @@
  * 上屏文案一律繁體（`s2t(x) === x`）。
  */
 import { ADMIN_LABEL } from '../data/roleLabels.js'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import BookCard from '../components/BookCard.vue'
 import BookDetailDialog from '../components/BookDetailDialog.vue'
 import PersonPicker from '../components/PersonPicker.vue'
 import PersonProposalDialog from '../components/PersonProposalDialog.vue'
 /* 管理员专属入口按钮的角标（唯一实现；配 `.btn--admin` 虚线轮廓）。 */
 import AdminBadge from '../components/AdminBadge.vue'
-/* 頁頭統計行**單點**（全站唯一實現；spec §3.110.2）。 */
-import PageStats from '../components/PageStats.vue'
+/* **頁頭輪播統計**（本單）：把本頁 `statsItems` 發布到 `books` 路由名（頁頭輪播渲染）。
+   緩存（24h localStorage）未過期 ⇒ 跳過只為統計行的 `catalogStats`（影像數）；`listBooks`
+   照舊（頁面列表要用）。門外（非掌書記使 / 未登錄）⇒ 不發布、不上屏、清緩存。 */
+import { publishHeaderStats, clearHeaderStats, isHeaderStatsCacheFresh } from '../services/headerStats.js'
 import { admin, persons, sealCards } from '../services/index.js'
 import { isLoggedIn } from '../data/session.js'
 import { toTraditionalText } from '../utils/traditional.js'
@@ -555,21 +557,19 @@ async function refreshBooks() {
 const statsBooks = ref(null)
 const statsImages = ref(null)
 
-/** 兩項（每項恰三鍵；順序固定 ＝ 印譜 → 影像）。門外 ⇒ 空數組（整行不渲染）。 */
+/** 兩項（每項恰三鍵；順序固定 ＝ 印譜 → 印譜影像）。門外 ⇒ 空數組（整塊不渲染）。
+ *  第二項上屏字面逐字「印譜影像」（Kevin 原文「印谱影像」為簡體 ⇒ 全站繁體上屏紅線 ⇒ 印譜影像）。 */
 const statsItems = computed(() => {
   if (!canManage.value) return []
   return [
     { label: '印譜', value: statsBooks.value, unit: '部' },
-    { label: '影像', value: statsImages.value, unit: '張' }
+    { label: '印譜影像', value: statsImages.value, unit: '張' }
   ]
 })
 
-/* 兩項皆不可得（仍在讀 / 皆失敗）⇒ **整行不渲染**；任一可得 ⇒ 渲染、另一項顯示 `—`。 */
-const statsRowVisible = computed(
-  () => canManage.value && (statsBooks.value !== null || statsImages.value !== null)
-)
-
-/** 頁頭統計行取數（**權限門前置**：門外零請求，不得先取後藏）。 */
+/** 頁頭統計行取數（**權限門前置**：門外零請求，不得先取後藏）。
+ *  · `listBooks({offset:0,limit:1}).total`（印譜全庫數）**照舊**（頁面列表同源服務、不門控）；
+ *  · `catalogStats().images`（影像數）只為統計行 ⇒ **緩存未過期 ⇒ 跳過**（用緩存值）。 */
 async function loadStatsRow() {
   if (!canManage.value) return
   const api = await loadBookApi()
@@ -582,15 +582,26 @@ async function loadStatsRow() {
           )
           .catch(() => null)
       : Promise.resolve(null)
-  const imagesPending = sealCards
-    .catalogStats()
-    .then((stats) => (stats ? stats.images : null))
-    .catch(() => null)
+  /* 影像數：`catalogStats().images` —— 只為統計行的取數口；緩存未過期 ⇒ 跳過（頁頭用緩存值）。 */
+  const imagesPending = isHeaderStatsCacheFresh('books')
+    ? Promise.resolve(null)
+    : sealCards
+        .catalogStats()
+        .then((stats) => (stats ? stats.images : null))
+        .catch(() => null)
   const [books, images] = await Promise.all([booksPending, imagesPending])
   if (!canManage.value) return /* 讀回途中掉權 ⇒ 不落屏、不留殘值。 */
   statsBooks.value = books
   statsImages.value = images
 }
+
+/* 頁頭輪播統計（本單）：`statsItems` 落定後發布到 `books`；卸載清除。
+   · 門外（`canManage=false`）⇒ `statsItems=[]` ⇒ 未落定 ⇒ 不發布；且 `canManage` watch 翻假時
+     `clearHeaderStats('books')` 主動清（不上屏、不留緩存殘值）。
+   · 緩存未過期 ⇒ `publishHeaderStats` 內部不覆蓋、不回寫（保鮮值窗）⇒ 顯示層用緩存。
+   · 全項可得 ⇒ 回寫緩存；部分失敗 ⇒ 只入註冊表（當前即顯 `—`、不釘 24h）。 */
+watch(statsItems, (items) => publishHeaderStats('books', items), { immediate: true })
+onBeforeUnmount(() => clearHeaderStats('books'))
 
 /* 会话水合后才变成管理员的情形：`watch` 在 `canManage` 翻真时**才**发第一次请求。 */
 watch(
@@ -607,9 +618,11 @@ watch(
       coversState.value = 'idle'
       attachDelta.value = {}
       openBook.value = null
-      /* 門外：統計行兩項清零為 `null`（整行不渲染、零請求）。 */
+      /* 門外：統計行兩項清零為 `null`（整塊不渲染、零請求）；並主動清 `books` 註冊表 ＋ 緩存
+         （印譜數為掌書記使專屬 ⇒ 掉權即不留殘值、不上屏；與「公共統計不隨退出清除」不衝突）。 */
       statsBooks.value = null
       statsImages.value = null
+      clearHeaderStats('books')
     }
   },
   { immediate: true }
@@ -625,8 +638,6 @@ watch(
           印譜（book）資料與影像歸屬關係目前僅{{ ADMIN_LABEL }}可見：一本印譜含書名、作者（印人庫引用）、
           ISBN、CIP 與首次出版年；一張影像至多歸一本印譜。點卡片開啟詳情，即場改資料、掛圖、選封面。
         </p>
-        <!-- 頁頭統計行（spec §3.110.3：說明段之下、同塊、獨占一行）；門外零渲染（`v-if` 內含 `canManage`）。 -->
-        <PageStats v-if="statsRowVisible" :items="statsItems" data-page-stats="book" />
       </div>
       <span class="books__gate" data-books-gate="admin">僅{{ ADMIN_LABEL }}</span>
     </div>

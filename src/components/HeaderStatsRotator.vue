@@ -1,0 +1,166 @@
+<script setup>
+/**
+ * 頁頭輪播統計容器（本單）。
+ * ============================================================================
+ * 位置：`AppHeader.vue` 的 `.app-header__search` 與 `.app-header__actions` **之間**。
+ * props `items`（每項 `{label, value, unit}`）：空 / `null` ⇒ **整塊不渲染**（不佔位）。
+ *
+ * · 數字位與項級鉤子（`data-header-stats-item`）走**單一真源** `data/pageStatsHooks.js`
+ *   （與 `PageStats.vue` 同一張九值映射、同一把 `countText`，**不另抄一套**）；上屏**無【】**。
+ * · **零布局抖動**：`inline-grid` 把全部項疊同一格 ⇒ 容器寬 ＝ 最寬一項（**零 JS 量寬**），
+ *   `font-variant-numeric: tabular-nums` ＋ `white-space: nowrap`；非當前項 `opacity:0`
+ *   ＋ `visibility:hidden`（仍佔格定寬）。
+ * · 輪播：`ROTATE_INTERVAL_MS` 一項（具名常量，一句話可改），交叉淡入淡出 `FADE_MS`（≤400ms）；
+ *   `prefers-reduced-motion: reduce` ⇒ 無過渡（直接換、仍輪播）；`document.hidden` 暫停（回前台恢復）；
+ *   卸載清定時器。
+ * · 可訪性：容器 `aria-label` ＝ 全部項以「、」拼接；可見文本 `aria-hidden="true"`
+ *   （讀屏只報容器名 ⇒ 一次播報全表，**不用 `aria-live`** 免每秒噪音）。
+ * · 取證鉤子：根 `data-header-stats`；項級 `data-header-stats-item` ＝ 復用 `ITEM_HOOKS` 九值映射。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { hookOf, itemText } from '../data/pageStatsHooks.js'
+
+/** 一項停留時長（毫秒）：具名常量，一句話可改。 */
+const ROTATE_INTERVAL_MS = 4000
+/** 交叉淡入淡出時長（毫秒；上限 400ms）。 */
+const FADE_MS = 300
+
+const props = defineProps({
+  items: {
+    type: Array,
+    default: () => []
+  }
+})
+
+/* 當前可見項下標。 */
+const active = ref(0)
+
+/* 容器的可訪問名 ＝ 全部項以「、」拼接（讀屏一次播報全表）。 */
+const ariaLabel = computed(() => props.items.map(itemText).join('、'))
+
+/* ------------------------------ 輪播定時器 ------------------------------ */
+
+let timer = 0
+
+function clearTimer() {
+  if (timer) {
+    clearTimeout(timer)
+    timer = 0
+  }
+}
+
+function schedule() {
+  clearTimer()
+  /* 僅一項（或空）⇒ 無需輪播。 */
+  if (props.items.length < 2) return
+  /* 頁面隱藏（切標籤頁 / 最小化）⇒ 暫停；回前台由 visibilitychange 恢復。 */
+  if (typeof document !== 'undefined' && document.hidden) return
+  timer = setTimeout(tick, ROTATE_INTERVAL_MS)
+}
+
+function tick() {
+  const len = props.items.length
+  if (len < 2) return
+  active.value = (active.value + 1) % len
+  schedule()
+}
+
+function onVisibility() {
+  if (typeof document === 'undefined') return
+  if (document.hidden) clearTimer()
+  else schedule()
+}
+
+/* 項數變化 ⇒ 當前項越界則回 0 ＋ 重新排程（內容換、項數不變則照常輪播、不打斷節拍）。 */
+watch(
+  () => props.items.length,
+  () => {
+    if (active.value >= props.items.length) active.value = 0
+    schedule()
+  }
+)
+
+onMounted(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibility)
+  }
+  schedule()
+})
+
+onBeforeUnmount(() => {
+  clearTimer()
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibility)
+  }
+})
+</script>
+
+<template>
+  <div
+    v-if="items.length"
+    class="header-stats"
+    data-header-stats
+    role="group"
+    :aria-label="ariaLabel"
+  >
+    <span
+      v-for="(item, index) in items"
+      :key="item.label"
+      class="header-stats__item"
+      :class="{ 'is-active': index === active }"
+      :data-header-stats-item="hookOf(item.label)"
+      aria-hidden="true"
+    >{{ itemText(item) }}</span>
+  </div>
+</template>
+
+<style scoped>
+/* `inline-grid` ＋ 全項疊同一格 ⇒ 容器寬 ＝ 最寬一項（零 JS 量寬、輪播不抖）。
+   `flex: 0 0 auto` ⇒ 不擠佔搜索框（搜索框 `flex:1`、`min-width:0` 仍優先吸收剩餘）。 */
+.header-stats {
+  display: inline-grid;
+  flex: 0 0 auto;
+  color: var(--c-text-muted);
+  font-size: var(--t-sm);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ------------------------------ 窄屏斷點（本單） ------------------------------
+   實測帶輪播時 `inputW = viewportWidth − 361`（不帶 ＝ `−263`，輪播佔 98px）。
+   判據：**搜索框 ≥ 220px** ⇒ `width − 361 ≥ 220` ⇒ `width ≥ 581`；
+   取整（斷點上界）⇒ `max-width: 580px` 起整塊隱藏輪播（`display: none`，不佔位）
+   ⇒ 該檔搜索框回到 `width − 263`（580 檔 ＝ 317px ≥ 220 仍合格）。
+   581 檔起輪播可見且搜索框恰 ≥220px。
+   （390 檔的橫向溢出來自 `.seal-card` 網格 —— 預存缺陷、不在本單範圍，隱藏輪播不解決它。） */
+@media (max-width: 580px) {
+  .header-stats {
+    display: none;
+  }
+}
+
+.header-stats__item {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity v-bind(FADE_MS + 'ms') ease,
+    visibility 0s linear v-bind(FADE_MS + 'ms');
+}
+
+.header-stats__item.is-active {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity v-bind(FADE_MS + 'ms') ease,
+    visibility 0s linear 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header-stats__item,
+  .header-stats__item.is-active {
+    transition: none;
+  }
+}
+</style>

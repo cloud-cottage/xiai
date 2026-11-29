@@ -11,6 +11,10 @@ import { useLogout } from '../utils/useLogout.js'
 /* **頁頭單框雙態搜索**（交互重構單）：普通關鍵詞框 ＋ 識別編碼 OTP（首字符判型），
    全站唯一搜索入口；`SquareView` 不再另設獨立 OTP 控件。 */
 import HeaderSearch from '../components/HeaderSearch.vue'
+/* **頁頭輪播統計**（本單）：search 與 actions 之間的循環統計提示；按 `route.name` 讀
+   `services/headerStats.js` 註冊表（空 ⇒ 整塊不渲染）。三頁各自 `statsItems` 發布到此。 */
+import HeaderStatsRotator from '../components/HeaderStatsRotator.vue'
+import { headerStatsOf } from '../services/headerStats.js'
 /* **身份标记**（徽号那一行，昵称之后、手机号 `·` 之前）：`admin` / `sub-admin` 才渲染，
    普通用户**零渲染**；只做展示，不参与任何判定。 */
 import RoleMark from '../components/RoleMark.vue'
@@ -20,6 +24,9 @@ import { ADMIN_GUIDE_LABEL } from '../data/roleLabels.js'
 
 const router = useRouter()
 const route = useRoute()
+
+/* 頁頭輪播統計（本單）：按 `route.name` 讀註冊表（無則回落 24h localStorage 緩存；再無則空 ⇒ 整塊不渲染）。 */
+const headerStats = computed(() => headerStatsOf(route.name))
 
 /* 只在掛載時帶入一次當前關鍵詞（原行為同此；不與路由做後續雙向同步）。 */
 const initialQuery = typeof route.query.q === 'string' ? route.query.q : ''
@@ -180,6 +187,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
         @submit-code="submitCode"
       />
     </div>
+
+    <!-- 頁頭輪播統計（本單）：位置逐字 ＝ search 右側、actions 左側；空 ⇒ 整塊不渲染（不佔位）。 -->
+    <HeaderStatsRotator :items="headerStats" />
 
     <div class="app-header__actions">
       <!-- 【掌書記引】（本單新增）：圆形 icon-btn（与铃铛同形制、单字 glyph `引`、不画 SVG）；

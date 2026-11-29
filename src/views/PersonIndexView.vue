@@ -31,8 +31,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { isLoggedIn } from '../data/session.js'
 import { persons, sealCards, seals } from '../services/index.js'
 import PersonProposalDialog from '../components/PersonProposalDialog.vue'
-/* 頁頭統計行**單點**（全站唯一實現；spec §3.110.2）。 */
-import PageStats from '../components/PageStats.vue'
+/* **頁頭輪播統計**（本單）：把本頁 `statsItems` 發布到 `persons` 路由名（頁頭輪播渲染）。
+   緩存（24h localStorage）未過期 ⇒ 跳過只為統計行的 `catalogStatsExtra`（名錄取數照舊）。 */
+import { publishHeaderStats, clearHeaderStats, isHeaderStatsCacheFresh } from '../services/headerStats.js'
 /* 「僅基礎信息」徽标：判定**单点**在 `personCards.isBasicInfoOnlyCard`（详情页同一函数）。 */
 import { isBasicInfoOnlyCard } from '../services/personCards.js'
 import {
@@ -276,16 +277,19 @@ function jumpTo(initial) {
 onMounted(() => {
   window.addEventListener('scroll', syncActive, { passive: true })
   syncActive()
-  /* 頁頭統計行【作品 N 枚】：掛載時讀一次公開只讀 `catalogStatsExtra`（載荷空）；
-     失敗回 `null` ⇒ 該項佔位 `—`（不拋、不造 0）。 */
-  sealCards
-    .catalogStatsExtra()
-    .then((result) => {
-      statsWorks.value = result ? result.works : null
-    })
-    .catch(() => {
-      statsWorks.value = null
-    })
+  /* 頁頭輪播統計【作品 N 枚】：讀一次公開只讀 `catalogStatsExtra`（載荷空）；
+     失敗回 `null` ⇒ 該項佔位 `—`（不拋、不造 0）。
+     **緩存未過期 ⇒ 跳過**（只為統計行的取數口；名錄取數不受影響）。 */
+  if (!isHeaderStatsCacheFresh('persons')) {
+    sealCards
+      .catalogStatsExtra()
+      .then((result) => {
+        statsWorks.value = result ? result.works : null
+      })
+      .catch(() => {
+        statsWorks.value = null
+      })
+  }
 })
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', syncActive)
@@ -332,9 +336,20 @@ const statsItems = computed(() => {
   ]
 })
 
-/* 全部取數皆不可得（名錄讀面失敗且空集 ＋ 增量計數不可得）⇒ **整行不渲染**（守 `AC-997`）；
-   其余任一項可得 ⇒ 照常渲染、不可得的那一位顯示 `—`。 */
-const statsRowUnavailable = computed(() => unavailable.value && statsWorks.value === null)
+/* 頁頭輪播統計（本單）：`statsItems` 落定後發布到 `persons`；卸載清除。
+   · 全部取數皆不可得（名錄讀面失敗且空集 ＋ 增量計數不可得）⇒ 不發布 ⇒ 顯示層回落
+     緩存值；無緩存 ⇒ 整塊不渲染（守原「整行不渲染」口徑）。
+   · 緩存未過期 ⇒ `publishHeaderStats` 內部不覆蓋、不回寫（保鮮值窗）⇒ 顯示層用緩存。
+   · 水合期（`loading`）三項皆 `null` ⇒ 未落定 ⇒ 不發布 ⇒ 緩存值或整塊不渲染。 */
+watch(
+  statsItems,
+  (items) => {
+    if (unavailable.value && statsWorks.value === null) return
+    publishHeaderStats('persons', items)
+  },
+  { immediate: true }
+)
+onBeforeUnmount(() => clearHeaderStats('persons'))
 
 const emptyTitle = computed(() => {
   if (searching.value || textOf(dynastyPick.value)) return '查無所獲'
@@ -361,8 +376,6 @@ const emptyBody = computed(() => {
       <p class="roster__sub">
         收錄 <b data-roster-total>{{ totalLabel }}</b> 位印人<span class="roster__dot">·</span>依姓氏拼音 A–Z 編次<span class="roster__dot">·</span>字 · 號 · 齋號可檢索
       </p>
-      <!-- 頁頭統計行（spec §3.110.3：標題 ＋ 說明之下、同塊、獨占一行）；水合期三項皆 `—`。 -->
-      <PageStats v-if="!statsRowUnavailable" :items="statsItems" data-page-stats="person" />
     </header>
 
     <!-- 控制條：搜索 ＋ 朝代篩選 ＋ 結果計數（黏頂，方便長列表翻查）。 -->

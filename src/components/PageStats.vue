@@ -18,18 +18,12 @@
  *     `items` 因此保持恰三鍵、頁面不各寫鉤子表。
  */
 
-/** 名詞 → 項級鉤子 `data-page-stats-item`（**封閉恰九值**；單點映射，不入 `[data-admin-action]` 族）。 */
-const ITEM_HOOKS = Object.freeze({
-  璽印: 'seals',
-  印面: 'faces',
-  邊款: 'edges',
-  影像: 'images',
-  印人: 'persons',
-  作品: 'works',
-  朝代: 'dynasties',
-  印譜: 'books',
-  梓行: 'publishers'
-})
+/**
+ * 名詞 → 項級鉤子 `data-page-stats-item` 與數字位上屏尺**單一真源**在
+ * `src/data/pageStatsHooks.js`（與頁頭輪播 `HeaderStatsRotator.vue` 共用同一張九值
+ * 映射、同一把 `countText`）—— 本組件**不再自持第二套**。
+ */
+import { hookOf, itemText } from '../data/pageStatsHooks.js'
 
 defineProps({
   /** 統計項（每項恰三鍵 `{label, value, unit}`；`value` 為 `null` ⇒ 佔位 `—`）。 */
@@ -39,26 +33,10 @@ defineProps({
   }
 })
 
-/** 名詞 → 項級鉤子（名詞在封閉清單外 ⇒ 空串，**不猜**）。 */
-function hookOf(label) {
-  return ITEM_HOOKS[label] || ''
-}
-
-/**
- * 數字位上屏（千分位；`null` / 未落定 ⇒ 逐字 `—`）。
- * @param {*} value 計數值
- * @returns {string}
- */
-function countText(value) {
-  if (value === null || value === undefined) return '—'
-  const num = Number(value)
-  if (!Number.isFinite(num) || num < 0) return '—'
-  return Number(num).toLocaleString('en-US')
-}
 </script>
 
 <template>
   <p v-if="items.length" class="page-stats">
-    <span v-for="item in items" :key="item.label" :data-page-stats-item="hookOf(item.label)">【{{ item.label }} {{ countText(item.value) }} {{ item.unit }}】</span>
+    <span v-for="item in items" :key="item.label" :data-page-stats-item="hookOf(item.label)">【{{ itemText(item) }}】</span>
   </p>
 </template>
