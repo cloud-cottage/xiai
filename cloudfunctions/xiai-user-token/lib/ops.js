@@ -12134,7 +12134,7 @@ const ADMIN_OPS = Object.freeze({
   },
 
   /**
-   * **管理員「修改印面屬性」（`updateFaceAttributes`｜印面级 7 字段）** —— **内联实现**
+   * **管理員「修改印面屬性」（`updateFaceAttributes`｜印面级 patch **6 字段** ＝ 属性 4 ＋ 影像指向 2）** —— **内联实现**
    * （同上：不新建文件、不返回 `plan`、自己调 `persist`；`index.js` 零改动）。
    *
    * 硬口徑（逐条）：
@@ -12143,9 +12143,11 @@ const ADMIN_OPS = Object.freeze({
    *      ⇒ `INVALID_FIELD`）；③ `face_id` 缺 / 空 / 非字符串 ⇒ **`INVALID_VALUE`**；印面行按
    *      `fc-…` 的行 `id` 查 `COLLECTIONS.faces`（`id` → `_id` 两形态依次），**无行 ⇒
    *      `INVALID_VALUE`** ＋ 零写入；
-   *   ④ `patch` 键面封闭**恰 7 字段** `dynasty / seal_type / face_style / seal_class /
-   *      seal_name / author / transcription`：未知键 ⇒ `INVALID_FIELD`；**缺 / 空 ⇒
-   *      `INVALID_VALUE`**；
+   *   ④ `patch` 键面封闭**恰 6 字段** `face_style / seal_name / author / transcription /
+   *      face_image_id / edge_image_ids`：未知键 ⇒ `INVALID_FIELD`；**缺 / 空 ⇒
+   *      `INVALID_VALUE`**；**三键权威在印章行（v1.146 §3.113｜裁定 A ＋ C）**：
+   *      `seal_class` / `seal_type` / `dynasty` **不在面行可写集** —— 载荷带这三键一律
+   *      **显式忽略**（不报 `INVALID_FIELD`、不进 patch；仅带这三键 ⇒ 零写入、回当前行）；
    *   ⑤ **值域门取 `VALUE_DOMAINS`**（真源副本与 `src/data/db.js:2565-2638` 的
    *      `dynastyValueDenial` / `faceContentValueDenial` / `faceStyleValueDenial` /
    *      `sealClassValueDenial` **同表同值**：15 / 9 / 23 / 3）—— **空值放行**（空串 ＝ 未填，
@@ -12172,15 +12174,14 @@ const ADMIN_OPS = Object.freeze({
       return deny(REASONS.INVALID_FIELD, '載荷形態不合法（應為物件）；本次零寫入。')
     }
     const allowedKeys = ['face_id', 'patch']
-    /* 印面级 7 字段（真源：`dynasty/seal_type/face_style/seal_class/seal_name/author/transcription`）
+    /* 印面级 4 字段（真源：`face_style/seal_name/author/transcription`）—— **三键
+       `seal_class` / `seal_type` / `dynasty` 已移出面行可写集**（裁定 A ＋ C｜v1.146 §3.113：
+       权威行 ＝ `xiai_seals`，面行同名三键只是快照副本、只能经勘误流 `MARKABLE_FIELDS` 改）
        ＋ **影像指向 2 键**（`face_image_id` / `edge_image_ids`）—— 后者是「編輯固定屬性」对话框
        实际提交的键面（云模式停写本机镜像后必须由云端承接），值不过域表/长度门，改为
        **引用存在性校验**（非空 id 必须在 `xiai_images` 有行）。 */
     const allowedFields = [
-      'dynasty',
-      'seal_type',
       'face_style',
-      'seal_class',
       'seal_name',
       'author',
       'transcription',
@@ -12221,7 +12222,14 @@ const ADMIN_OPS = Object.freeze({
     if (typeof patchRaw !== 'object' || Array.isArray(patchRaw)) {
       return deny(REASONS.INVALID_FIELD, '修改內容形態不合法（patch 應為物件）；本次零寫入。')
     }
-    const patchKeys = Object.keys(patchRaw)
+    /* **三键显式忽略（裁定 A ＋ C｜v1.146 §3.113）**：`seal_class` / `seal_type` / `dynasty`
+       的权威行 ＝ `xiai_seals`、面行不得独立编辑 ⇒ 载荷里的这三键**静默丢弃**（不报
+       `INVALID_FIELD`、不进 patch、零写入），避免老调用方 400。 */
+    const IGNORED_FACE_AUTHORITY_KEYS = ['seal_class', 'seal_type', 'dynasty']
+    const rawPatchKeys = Object.keys(patchRaw)
+    const patchKeys = rawPatchKeys.filter((key) => IGNORED_FACE_AUTHORITY_KEYS.indexOf(key) === -1)
+    /* **仅带这三键** ⇒ 走「零写入、回当前行」（⑦ 读到行后返回）；真·空 patch 仍按既有门拒。 */
+    const ignoredOnly = rawPatchKeys.length > 0 && patchKeys.length === 0
     const unknownPatch = patchKeys.filter((key) => allowedFields.indexOf(key) === -1)
     if (unknownPatch.length > 0) {
       const identityPatchKeys = unknownPatch.filter((key) => IDENTITY_KEYS.indexOf(key) !== -1)
@@ -12231,10 +12239,10 @@ const ADMIN_OPS = Object.freeze({
           : '如實報回，不靜默丟鍵'
       return deny(
         REASONS.INVALID_FIELD,
-        `patch 含未知欄位：${unknownPatch.join('、')}（${hint}；印面級字段僅 7 鍵 ＋ 影像指向 2 鍵）；本次零寫入。`
+        `patch 含未知欄位：${unknownPatch.join('、')}（${hint}；印面級字段僅 4 鍵 ＋ 影像指向 2 鍵）；本次零寫入。`
       )
     }
-    if (patchKeys.length === 0) {
+    if (patchKeys.length === 0 && !ignoredOnly) {
       return deny(REASONS.INVALID_VALUE, '修改內容為空（patch 無任何可寫鍵）；本次零寫入。')
     }
     /* ⑥ 值域门 ＋ 500 字长度门（**全部早于任何读写**；空值放行、非空越域 ⇒ `INVALID_VALUE`）。
@@ -12321,6 +12329,11 @@ const ADMIN_OPS = Object.freeze({
     }
     if (faceRow === null) {
       return deny(REASONS.INVALID_VALUE, `未找到該印面（face_id：${faceId}）；本次零寫入。`)
+    }
+    /* **仅带三键 ⇒ 零写入成功**（三键显式忽略的唯一落点；裁定 A ＋ C）：不产任何写步，
+       回**当前服务端行**（成功仍恰 2 键 `{ok,row}`；不谎报「已改」—— 行值一字未动）。 */
+    if (ignoredOnly) {
+      return { ok: true, row: faceRow }
     }
     /* ⑧ 落盘（`kind:'update'` ＋ `expectAtLeast:1`；只写 patch 键 ＋ `updated_at`）。
        **本单（【取】同面归档｜Kevin 2026-11-25 拍板 A）**：`face_image_id` 由**非空旧值 A** 换到

@@ -1371,9 +1371,18 @@ function faceLabel(face) {
   return seals.faceLabelOn(face, faces.value)
 }
 
-/** 该印面的可标记属性（勘误对象）当前对外展示值，按印面自身汇总。 */
+/**
+ * 该印面的可标记属性（勘误对象）当前对外展示值，按印面自身汇总。
+ *
+ * **面行三键改读印章行（v1.146 §3.113｜裁定 A ＋ C）**：`seal_class` / `seal_type` / `dynasty`
+ * 的权威行 ＝ `xiai_seals` ⇒ 汇总前把这三键**换成印章行同名键**（面行同名键是快照副本、
+ * **不再上屏**）；印章行该键为空 ⇒ 落空串（走既有「未著錄」兜底，**不回落面行、不编造值**）。
+ * **只换读取来源、签名不变**（`markableOf(face)` 仍逐印面入参、仍回 `MARKABLE_FIELDS` 同形数组）。
+ */
 function markableOf(face) {
-  return corrections.resolveMarkable(face)
+  const stamp = String((face && (face.sealId || face.stamp_id)) || '')
+  const authority = seals.sealAuthorityOf(stamp)
+  return corrections.resolveMarkable({ ...face, ...authority })
 }
 
 /**
@@ -1798,7 +1807,14 @@ watch(
 function faceMarkableValue(face, key, raw) {
   const item = markableOf(face).find((row) => row.key === key)
   const display = item ? item.display : ''
-  return display || raw || ''
+  if (display) return display
+  /* **三键权威在印章行（v1.146 §3.113）**：面行值不上屏 ⇒ 这三键的回落同样取印章行值
+     （调用方传入的 `raw` 是面行原值，只对非权威键生效 —— 签名与其余字段行为一字不变）。 */
+  if (seals.SEAL_AUTHORITY_KEYS.indexOf(key) !== -1) {
+    const stamp = String((face && (face.sealId || face.stamp_id)) || '')
+    return seals.sealAuthorityOf(stamp)[key] || ''
+  }
+  return raw || ''
 }
 
 /* 视图层「跳过」上屏文案（冻结口径 2026-11-02；一律繁體，须过 `s2t(文案) === 文案` 自检）。

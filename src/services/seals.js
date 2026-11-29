@@ -362,6 +362,38 @@ export function faceLabelOf(faceId, sealId = '') {
 
 /* -------------------------------- 印章 -------------------------------- */
 
+/* ============================================================================
+   **面行三键的权威读值（v1.146 §3.113｜裁定 A ＋ C）**
+   ----------------------------------------------------------------------------
+   - 权威行 ＝ `xiai_seals`：`seal_class` / `seal_type` / `dynasty` **只从印章行原值取**；
+     面行同名键 ＝ 快照副本，**不再上屏**（单向派生：印章行 → 面行，不反向）。
+   - 印章行缺键 / 空值 ⇒ 返回**空串**（展示层走既有「未著錄」兜底；**不回落面行、不编造值**）。
+   - **只读不写**；取值口**单点**（视图层不得另写第二套三键取值 /回落逻辑）。
+   ============================================================================ */
+
+/** 权威三键（**逐字**＝ `xiai_seals` 上的同名键；顺序即登记顺序，不作判负面）。 */
+export const SEAL_AUTHORITY_KEYS = Object.freeze(['seal_class', 'seal_type', 'dynasty'])
+
+/**
+ * 取某印章行上的三键权威值（**面行三键上屏的唯一读源**）。
+ * @param {string} sealId 所属印章编号（`sealId` / `stamp_id` / `_id` 同指一行）
+ * @returns {{seal_class:string, seal_type:string, dynasty:string}} 缺行 / 缺键 ⇒ 逐键空串
+ */
+export function sealAuthorityOf(sealId) {
+  const stamp = String(sealId === undefined || sealId === null ? '' : sealId).trim()
+  const row = stamp
+    ? listSealRows().find(
+        (item) => String((item && (item.stamp_id || item.id || item._id)) || '') === stamp
+      ) || null
+    : null
+  const out = { seal_class: '', seal_type: '', dynasty: '' }
+  for (const key of SEAL_AUTHORITY_KEYS) {
+    const raw = row ? row[key] : undefined
+    out[key] = raw === null || raw === undefined ? '' : String(raw).trim()
+  }
+  return out
+}
+
 /** 印面级取值，缺值时回落到印章行（兼容既落盘种子）。 */
 function markableValue(primary, sealRow, key) {
   const faceValue = primary ? primary[key] : ''
