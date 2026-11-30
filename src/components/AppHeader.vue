@@ -11,7 +11,7 @@ import { useLogout } from '../utils/useLogout.js'
 /* **頁頭單框雙態搜索**（交互重構單）：普通關鍵詞框 ＋ 識別編碼 OTP（首字符判型），
    全站唯一搜索入口；`SquareView` 不再另設獨立 OTP 控件。 */
 import HeaderSearch from '../components/HeaderSearch.vue'
-/* **頁頭輪播統計**（本單）：search 與 actions 之間的循環統計提示；按 `route.name` 讀
+/* **頁頭輪播統計**（本單）：search 容器內、`<HeaderSearch />` 之後的循環統計提示（與輸入框同組居中）；按 `route.name` 讀
    `services/headerStats.js` 註冊表（空 ⇒ 整塊不渲染）。三頁各自 `statsItems` 發布到此。 */
 import HeaderStatsRotator from '../components/HeaderStatsRotator.vue'
 import { headerStatsOf } from '../services/headerStats.js'
@@ -186,10 +186,11 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
         @submit-keyword="submitKeyword"
         @submit-code="submitCode"
       />
+      <!-- 頁頭輪播統計（本單）：位置逐字 ＝ `.app-header__search` 容器**內**、`<HeaderSearch />`
+           **之後**（與輸入框同組居中 ⇒ 輪播貼搜索框、剩餘空間落在其與 actions 之間）；
+           空 ⇒ 整塊不渲染（不佔位）。 -->
+      <HeaderStatsRotator :items="headerStats" />
     </div>
-
-    <!-- 頁頭輪播統計（本單）：位置逐字 ＝ search 右側、actions 左側；空 ⇒ 整塊不渲染（不佔位）。 -->
-    <HeaderStatsRotator :items="headerStats" />
 
     <div class="app-header__actions">
       <!-- 【掌書記引】（本單新增）：圆形 icon-btn（与铃铛同形制、单字 glyph `引`、不画 SVG）；

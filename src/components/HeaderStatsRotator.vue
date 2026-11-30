@@ -2,7 +2,8 @@
 /**
  * 頁頭輪播統計容器（本單）。
  * ============================================================================
- * 位置：`AppHeader.vue` 的 `.app-header__search` 與 `.app-header__actions` **之間**。
+ * 位置：`AppHeader.vue` 的 `.app-header__search` 容器**內**、`<HeaderSearch />` **之後**
+ * （與輸入框同組居中 ⇒ 輪播貼搜索框，剩餘空間落在其與 `.app-header__actions` 之間）。
  * props `items`（每項 `{label, value, unit}`）：空 / `null` ⇒ **整塊不渲染**（不佔位）。
  *
  * · 數字位與項級鉤子（`data-header-stats-item`）走**單一真源** `data/pageStatsHooks.js`
@@ -117,9 +118,13 @@ onBeforeUnmount(() => {
 <style scoped>
 /* `inline-grid` ＋ 全項疊同一格 ⇒ 容器寬 ＝ 最寬一項（零 JS 量寬、輪播不抖）。
    `flex: 0 0 auto` ⇒ 不擠佔搜索框（搜索框 `flex:1`、`min-width:0` 仍優先吸收剩餘）。 */
+/* 位置（本單改）：`.header-stats` 現處 `.app-header__search` 容器**內**、`<HeaderSearch />` **之後**
+   （與輸入框同組居中 ⇒ 輪播貼搜索框，剩餘空間落在其與 `.app-header__actions` 之間）。
+   `margin-left` 沿既有間距令牌 `--s-3`（12px，零新色值 / 零新字面）。 */
 .header-stats {
   display: inline-grid;
   flex: 0 0 auto;
+  margin-left: var(--s-3);
   color: var(--c-text-muted);
   font-size: var(--t-sm);
   line-height: 1.3;
@@ -128,11 +133,13 @@ onBeforeUnmount(() => {
 }
 
 /* ------------------------------ 窄屏斷點（本單） ------------------------------
-   實測帶輪播時 `inputW = viewportWidth − 361`（不帶 ＝ `−263`，輪播佔 98px）。
-   判據：**搜索框 ≥ 220px** ⇒ `width − 361 ≥ 220` ⇒ `width ≥ 581`；
+   實測（本單改後、輪播入 `.app-header__search` ＋ `margin-left: var(--s-3)`）：
+   帶輪播 `inputW = viewportWidth − 356.34`（不帶 ＝ `−262.73`，輪播 81.61px ＋
+   左間距 12px ＝ 93.6px；580 檔實測 317.27、581 檔實測 224.66）。
+   判據：**搜索框 ≥ 220px** ⇒ `width − 356.34 ≥ 220` ⇒ `width ≥ 576.34`；
    取整（斷點上界）⇒ `max-width: 580px` 起整塊隱藏輪播（`display: none`，不佔位）
-   ⇒ 該檔搜索框回到 `width − 263`（580 檔 ＝ 317px ≥ 220 仍合格）。
-   581 檔起輪播可見且搜索框恰 ≥220px。
+   ⇒ 該檔搜索框回到 `width − 262.73`（580 檔 ＝ 317px ≥ 220 仍合格）。
+   581 檔起輪播可見且搜索框 ≥220px（實測 224.66px）。
    （390 檔的橫向溢出來自 `.seal-card` 網格 —— 預存缺陷、不在本單範圍，隱藏輪播不解決它。） */
 @media (max-width: 580px) {
   .header-stats {
