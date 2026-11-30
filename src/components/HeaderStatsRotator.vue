@@ -120,10 +120,13 @@ onBeforeUnmount(() => {
    `flex: 0 0 auto` ⇒ 不擠佔搜索框（搜索框 `flex:1`、`min-width:0` 仍優先吸收剩餘）。 */
 /* 位置（本單改）：`.header-stats` 現處 `.app-header__search` 容器**內**、`<HeaderSearch />` **之後**
    （與輸入框同組居中 ⇒ 輪播貼搜索框，剩餘空間落在其與 `.app-header__actions` 之間）。
-   `margin-left` 沿既有間距令牌 `--s-3`（12px，零新色值 / 零新字面）。 */
+   `margin-left` 沿既有間距令牌 `--s-3`（12px，零新色值 / 零新字面）。
+   `align-self: center`：容器 `align-items: normal`（stretch）會把本塊拉到 36px（＝input 高）
+   而內容行高僅 16.9px ⇒ 文字貼頂、比輸入框中線高 ~9.5px；置中後容器高 16.89px、與 input 中線 Δ＝0。 */
 .header-stats {
   display: inline-grid;
   flex: 0 0 auto;
+  align-self: center;
   margin-left: var(--s-3);
   color: var(--c-text-muted);
   font-size: var(--t-sm);
