@@ -535,7 +535,7 @@ async function refreshBooks() {
   }
   if (!out || out.ok !== true) {
     booksState.value = 'failed'
-    booksMessage.value = `印譜清單讀取失敗：${(out && (out.message || out.reason)) || '服務未回報原因'}`
+    booksMessage.value = `印譜讀取失敗：${(out && (out.message || out.reason)) || '服務未回報原因'}`
     return
   }
   books.value = Array.isArray(out.books) ? out.books : []
@@ -632,20 +632,34 @@ watch(
 <template>
   <section>
     <div class="page-head books__head">
-      <div>
-        <h1>印譜匯觀</h1>
-        <p>
-          印譜（book）資料與影像歸屬關係目前僅{{ ADMIN_LABEL }}可見：一本印譜含書名、作者（印人庫引用）、
-          ISBN、CIP 與首次出版年；一張影像至多歸一本印譜。點卡片開啟詳情，即場改資料、掛圖、選封面。
-        </p>
+      <h1>印譜匯觀</h1>
+      <div class="books__head-actions">
+        <!-- 新增印譜入口（1440 檔在 h1 行右端、gate chip 左側；窄屏整組換行回落）。
+             只在管理員門內渲染 —— page-head 是門外門內共用塊，不得把管理入口洩給訪客。 -->
+        <button
+          v-if="canManage"
+          class="btn btn--ghost btn--admin"
+          type="button"
+          data-action="book-create-open"
+          @click="focusCreateForm"
+        >
+          <AdminBadge />
+          新增印譜
+        </button>
+        <span class="books__gate" data-books-gate="admin">僅{{ ADMIN_LABEL }}</span>
       </div>
-      <span class="books__gate" data-books-gate="admin">僅{{ ADMIN_LABEL }}</span>
     </div>
 
-    <!-- 權限門：非管理員 / 未登錄 ⇒ 只此一段提示，**零 book 請求**（見 `refreshBooks` 前置判）。 -->
-    <p v-if="!canManage" class="notice books__notice" data-books-denied>
-      {{ denialMessage }}
-    </p>
+    <!-- 權限門：非管理員 / 未登錄 ⇒ 只此一張空態卡（`.panel` 同形），**零 book 請求**
+         （見 `refreshBooks` 前置判）。 -->
+    <section v-if="!canManage" class="panel books__denied" data-books-denied>
+      <div class="panel__head">
+        <h2>需{{ ADMIN_LABEL }}權限</h2>
+      </div>
+      <div class="panel__body">
+        <p>{{ denialMessage }}</p>
+      </div>
+    </section>
 
     <template v-else>
       <p v-if="createFeedback" class="notice books__notice" data-books-feedback="create">
@@ -657,12 +671,6 @@ watch(
 
       <!-- ① 印譜卡片矩陣（5 欄 × 10 行 ＝ 50 位） -->
       <section class="panel" data-books-list>
-        <div class="panel__head">
-          <h2>印譜清單</h2>
-          <span class="detail__hint">
-            {{ booksState === 'loading' ? '正在讀取…' : pageRangeText }}
-          </span>
-        </div>
         <div class="panel__body">
           <!-- 篩選（服務端過濾；輸入改動不即時生效，按【查詢】才落請求） -->
           <form class="books-filter" data-books-filter @submit.prevent="applyFilters">
@@ -685,24 +693,19 @@ watch(
             <div class="books-filter__actions">
               <button class="btn btn--primary" type="submit" data-action="filter-books">查詢</button>
               <button class="btn btn--ghost" type="button" data-action="reset-books-filter" @click="resetFilters">重置</button>
-              <button
-                class="btn btn--ghost btn--admin"
-                type="button"
-                data-action="book-create-open"
-                @click="focusCreateForm"
-              >
-                <AdminBadge />
-                新增印譜
-              </button>
             </div>
           </form>
+
+          <!-- 載入提示：另起一行細灰字（非 loading 不渲染、不佔位） -->
+          <p v-if="booksState === 'loading'" class="books__status">正在讀取…</p>
 
           <!-- 封面批量讀取的錯誤才上屏（缺封面走占位圖，不報錯） -->
           <p v-if="coversMessage" class="notice books__notice" data-books-feedback="covers">
             {{ coversMessage }}
           </p>
 
-          <!-- 卡片矩陣：固定 5 欄；50 個位不足則補空位（不拉伸） -->
+          <!-- 卡片矩陣：固定 5 欄；50 個位不足則補空位（不拉伸）。
+               空態與錯誤態**互斥**（`booksMessage` 在 ⇒ 只上錯誤提示，不再疊一條空態）。 -->
           <div v-if="books.length" class="books-grid-scroll">
             <div class="books-grid" data-books-grid>
               <template v-for="slot in gridSlots" :key="slot.key">
@@ -719,10 +722,10 @@ watch(
               </template>
             </div>
           </div>
-          <p v-else-if="booksState === 'ready'" class="books__empty" data-books-empty="list">
+          <p v-else-if="!booksMessage && booksState === 'ready'" class="books__empty" data-books-empty="list">
             {{ pageTotal === 0 && !filterActive ? '尚無印譜資料：先在下方「新增印譜」建立第一本，建好後會是卡片矩陣的第一格。' : '目前篩選條件沒有符合的印譜；可調整條件或按【重置】。' }}
           </p>
-          <p v-else class="books__empty">印譜清單尚未就緒。</p>
+          <p v-else-if="!booksMessage && booksState !== 'loading'" class="books__empty">印譜尚未就緒。</p>
 
           <!-- 分頁（服務端 offset/limit；上一頁/下一頁以整頁步進） -->
           <div v-if="booksState === 'ready' && pageTotal > 0" class="books-pager" data-books-pager>
@@ -745,7 +748,7 @@ watch(
         </div>
       </section>
 
-      <!-- ② 新增印譜（入口保留在清單工具列，表單在本區） -->
+      <!-- ② 新增印譜（入口在頁頭 h1 行右端，表單在本區） -->
       <section class="panel" data-book-create>
         <div class="panel__head">
           <h2>新增印譜</h2>
@@ -843,9 +846,32 @@ watch(
 <style scoped>
 .books__head {
   display: flex;
-  align-items: flex-start;
+  /* 窄屏：右端動作組（新增印譜 ＋ gate chip）整組換行回落；1440 檔恆在 h1 行。 */
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--s-4);
+  gap: var(--s-3) var(--s-4);
+}
+
+/* h1 行右端：【新增印譜】在左、gate chip 在右（兩者同組，不被 space-between 拆散；
+   間距留足以免 `AdminBadge` 角標貼到 chip）。 */
+.books__head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-left: auto;
+}
+
+/* 訪客空態卡：上留白＝`.page-head` 的 `--s-5`，下留白＝本卡自身 margin-bottom（對稱）。 */
+.books__denied {
+  margin-bottom: var(--s-5);
+}
+
+/* 載入提示：細灰字一行（設計令牌，零新令牌；非 loading 不渲染 ⇒ 不佔位）。 */
+.books__status {
+  margin-bottom: var(--s-3);
+  color: var(--c-text-muted);
+  font-size: var(--t-sm);
 }
 
 .books__gate {
