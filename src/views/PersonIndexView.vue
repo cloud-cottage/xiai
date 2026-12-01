@@ -369,12 +369,13 @@ const emptyBody = computed(() => {
 
 <template>
   <section class="roster">
-    <!-- 頁首：標題 ＋ 收錄總數（總數取全量行數，不隨搜索 / 篩選變化）。 -->
+    <!-- 頁首：標題 ＋ 收錄總數（總數取全量行數，不隨搜索 / 篩選變化）。
+         與 h1「印家匯徵」重複的品類標籤（eyebrow）已刪；sub 只留收錄總數
+         （`data-roster-total` ＝ AC-771 鉤子，一字不動），檢索能力由搜索框 placeholder 承擔。 -->
     <header class="roster__head">
-      <p class="roster__eyebrow">印人 · 名錄</p>
       <h1 class="roster__title">印家匯徵</h1>
       <p class="roster__sub">
-        收錄 <b data-roster-total>{{ totalLabel }}</b> 位印人<span class="roster__dot">·</span>依姓氏拼音 A–Z 編次<span class="roster__dot">·</span>字 · 號 · 齋號可檢索
+        收錄 <b data-roster-total>{{ totalLabel }}</b> 位印人
       </p>
     </header>
 
@@ -509,17 +510,10 @@ const emptyBody = computed(() => {
 }
 
 .roster__head {
-  padding: var(--s-2) 0 var(--s-3);
-}
-
-.roster__eyebrow {
-  display: inline-block;
-  margin: 0;
-  padding: 2px var(--s-2);
-  border: 1px solid var(--c-line);
-  color: var(--c-text-muted);
-  font-size: var(--t-xs);
-  letter-spacing: 0.08em;
+  /* 上承 `--s-2` 起手；下不加內邊距、改用外邊距 —— 兄弟塊之間的節奏只能由 margin 給
+     （h1 行底邊 → 收錄行 24px ＝ sub 自身 `--s-5`；本塊底邊 → 控制條 24px ＝ 本 `--s-5`）。 */
+  padding: var(--s-2) 0 0;
+  margin-bottom: var(--s-5);
 }
 
 .roster__title {
@@ -529,7 +523,8 @@ const emptyBody = computed(() => {
 }
 
 .roster__sub {
-  margin: var(--s-2) 0 0;
+  /* 與 h1 行保持 `--s-5` 縱向節奏（原 `--s-2`）。 */
+  margin: var(--s-5) 0 0;
   color: var(--c-text-muted);
   font-size: var(--t-md);
   letter-spacing: 0.03em;

@@ -292,22 +292,41 @@ async function save() {
 <template>
   <section>
     <div class="page-head publishers__head">
-      <div>
-        <h1>梓行匯溯</h1>
-        <p>
-          出版社（publisher）規範行：一家出版機構 / 印社 / 書肆一行，以 `PB` + 9 位碼為同一性
-          （join 只認 id 不認名字）。社團與出版法人**分列不合并**；ISBN 反查只認出版法人的號段。
-        </p>
-        <!-- 頁頭統計行（spec §3.110.3：說明段之下、同塊、獨占一行）；門外零渲染（`v-if` ＝ `canManage`）。 -->
-        <PageStats v-if="canManage" :items="statsItems" data-page-stats="publisher" />
+      <h1>梓行匯溯</h1>
+      <!-- h1 行右端：【新增出版社】在左、gate chip 在右（兩者同組，不被 space-between 拆散）。
+           入口只在管理員門內渲染 —— page-head 是門外門內共用塊，不得把管理入口洩給訪客。 -->
+      <div class="publishers__head-actions">
+        <button
+          v-if="canManage"
+          class="btn btn--primary btn--admin"
+          type="button"
+          data-publishers-create
+          @click="openCreate"
+        >
+          <AdminBadge />
+          新增出版社
+        </button>
+        <span class="publishers__gate" data-publishers-gate="admin">僅{{ ADMIN_LABEL }}</span>
       </div>
-      <span class="publishers__gate" data-publishers-gate="admin">僅{{ ADMIN_LABEL }}</span>
+      <!-- 頁頭統計行（spec §3.110.3：h1 行之下、同塊、獨占一行）；門外零渲染（`v-if` ＝ `canManage`）。 -->
+      <PageStats
+        v-if="canManage"
+        class="publishers__stats"
+        :items="statsItems"
+        data-page-stats="publisher"
+      />
     </div>
 
-    <!-- 權限門：非管理員 / 未登錄 ⇒ 只此一段提示，**零出版社請求**（見 `rows` 前置判）。 -->
-    <p v-if="!canManage" class="notice publishers__notice" data-publishers-denied>
-      {{ denialMessage }}
-    </p>
+    <!-- 權限門：非管理員 / 未登錄 ⇒ 只此一張空態卡（`.panel` 同形，照 /books），**零出版社請求**
+         （見 `rows` 前置判）。 -->
+    <section v-if="!canManage" class="panel publishers__denied" data-publishers-denied>
+      <div class="panel__head">
+        <h2>需{{ ADMIN_LABEL }}權限</h2>
+      </div>
+      <div class="panel__body">
+        <p>{{ denialMessage }}</p>
+      </div>
+    </section>
 
     <template v-else>
       <p v-if="feedback" class="notice publishers__notice" data-publishers-feedback>
@@ -316,10 +335,8 @@ async function save() {
       </p>
 
       <section class="panel" data-publishers-list>
-        <div class="panel__head">
-          <h2>出版社清單</h2>
-          <span class="detail__hint">共 {{ totalLabel }} 家</span>
-        </div>
+        <!-- 原列表 panel 的 `.panel__head`（標題 h2 ＋ `共 N 家`）已刪：標題與頁頭重複；
+             總數改掛篩選行右端（表格無分頁器 ⇒ 那是它唯一落點），文案字面不動。 -->
         <div class="panel__body">
           <form class="publishers-filter" data-publishers-filter @submit.prevent>
             <label class="publishers-filter__field">
@@ -342,15 +359,7 @@ async function save() {
               </select>
             </label>
             <div class="publishers-filter__actions">
-              <button
-                class="btn btn--primary btn--admin"
-                type="button"
-                data-publishers-create
-                @click="openCreate"
-              >
-                <AdminBadge />
-                新增出版社
-              </button>
+              <span class="publishers-filter__count">共 {{ totalLabel }} 家</span>
             </div>
           </form>
 
@@ -541,9 +550,28 @@ async function save() {
 <style scoped>
 .publishers__head {
   display: flex;
-  align-items: flex-start;
+  /* 窄屏：右端動作組（新增出版社 ＋ gate chip）整組換行回落；1440 檔恆在 h1 行。 */
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--s-4);
+  gap: var(--s-3) var(--s-4);
+}
+
+/* h1 行右端：【新增出版社】在左、gate chip 在右（兩者同組，不被 space-between 拆散；
+   間距留足以免 `AdminBadge` 角標貼到 chip）。 */
+.publishers__head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-left: auto;
+}
+
+/* 頁頭統計行：h1 行之下**獨占一行**（`flex-basis: 100%` ⇒ 必換行、不吃 h1 行寬），
+   與 h1 行底邊實測 `--s-5`（＝行距 `--s-3` ＋ 本邊距 `--s-3`；覆蓋全局 `.page-stats` 的
+   `--s-2`，僅本頁）。 */
+.publishers__stats {
+  flex: 1 0 100%;
+  margin-top: var(--s-3);
 }
 
 .publishers__gate {
@@ -557,6 +585,11 @@ async function save() {
 
 .publishers__notice {
   margin: 0 0 12px;
+}
+
+/* 權限門空態卡（照 `/books` 的 `books__denied` 同形）。 */
+.publishers__denied {
+  margin-bottom: var(--s-5);
 }
 
 .publishers__empty {
@@ -598,6 +631,14 @@ async function save() {
 .publishers-filter__actions {
   display: flex;
   gap: 8px;
+  /* 總數推到篩選行右端（表格無分頁器 ⇒ `共 N 家` 的唯一落點）。 */
+  margin-left: auto;
+}
+
+/* 總數：細灰字（設計令牌，零新硬編碼）。 */
+.publishers-filter__count {
+  color: var(--c-text-muted);
+  font-size: var(--t-sm);
 }
 
 .publishers-table-wrap {
