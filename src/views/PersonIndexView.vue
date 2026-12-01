@@ -2,10 +2,10 @@
 /**
  * 印家匯徵（`/persons`）—— vA 名錄列表（本單改造）。
  * ============================================================================
- * 版面（對照 `xiai-persons-design/vA.html`）：
- *   頁首（標題 `印家匯徵` ＋「收錄 N 位印人」）→ 控制條（搜索框 ＋ 朝代篩選 ＋ 結果計數）
- *   → A–Z 分組列表（組頭黏頂，只出有人的字母 ＋ 末尾 `#`）→ 右側 A–Z 豎索引（點擊跳轉 ＋
- *   滾動高亮；≤640px 轉橫排黏頂）。
+ * 版面（對照 `xiai-persons-design/vA.html`；**2026-12-01 變體 B** 與另三頁同骨架）：
+ *   頁首（h1 `印家匯徵` ＋ 行右端動作【提交印人提案】，副標題整行退場）→ panel（控制條：
+ *   搜索框 ＋ 朝代篩選 ＋ 計數，**panel 內、不黏頂**）→ A–Z 分組列表（組頭黏頂，只出有人的
+ *   字母 ＋ 末尾 `#`）→ 右側 A–Z 豎索引（點擊跳轉 ＋ 滾動高亮；≤640px 轉橫排黏頂）。
  *
  * 檢索口徑**不在此另立一套**：算法真源 ＝ `services/personSearch.js`（與印面「作者」選人控件
  * `components/PersonPicker.vue` 共用同一份「簡繁歸一 ＋ 跨欄位拼接 ＋ 三檔相關度」）：
@@ -20,10 +20,11 @@
  * 全員皆無朝代 ⇒ 整個篩選器不渲染）。
  *
  * 保留既有約定：`[data-person-roster]` 容器；`[data-collect-action]` 恰一處。
- * 提案入口（2026-11-14 裁定）：控制條**常駐**「提交印人提案」＋ 底部【徵集印家】，二者同走
+ * 提案入口（2026-11-14 裁定；**2026-12-01 變體 B**：常駐位由控制條改到 **h1 行右端**
+ * `.roster__head-actions`，仍**常駐**）：「提交印人提案」＋ 底部【徵集印家】，二者同走
  * `openProposalEntry` —— **與登錄態解耦**（未登錄照常渲染可點，點擊走登錄引導帶 `redirect` 回本頁；
  * 已登錄就地打開共用提案框 `components/PersonProposalDialog.vue`）。表单不在本頁重建。
- * 水合未落定時數字位顯示占位「—」，**不得**說成「收錄 0 位」。
+ * 水合未落定時數字位顯示占位「—」，**不得**說成「0 位」（panel 條的「共 <b>—</b> 位」同理）。
  * 上屏文案一律繁體（`*_chs` 副字段不上屏）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -133,6 +134,10 @@ function zhaihaoOf(row) {
 const query = ref('')
 const dynastyPick = ref('')
 const searching = computed(() => textOf(query.value) !== '')
+
+/* **篩選是否生效**（搜索詞非空 **或** 朝代已選）：決定 panel 條右端要不要另附「命中 N 位」。
+   無篩選時只顯總量 ⇒ 同一行**不得**出現兩個相同數字。 */
+const filtering = computed(() => searching.value || textOf(dynastyPick.value) !== '')
 
 /** 朝代選項（按庫內實際值；全員皆無朝代 ⇒ 空數組 ⇒ 篩選器不渲染）。 */
 const DYNASTY_ORDER = ['清', '明', '民國', '現代']
@@ -251,8 +256,10 @@ const entries = computed(() => {
 const indexLetters = computed(() => (searching.value ? [] : groups.value.map((group) => group.initial)))
 const activeInitial = ref('')
 
-/** 高亮當前組：取最後一個「已滾過參考線」的組頭（組頭黏頂高度見樣式 `scroll-margin-top`）。 */
-const SPY_OFFSET = 128
+/** 高亮當前組：取最後一個「已滾過參考線」的組頭。
+    參考線跟著組頭黏頂位走 —— 黏頂取消控制條後組頭只受站頭遮（`--layout-header-h` 60px），
+    故參考線由 `128`（＝ 60 ＋ 舊控制條 68）收到 `64`。 */
+const SPY_OFFSET = 64
 function syncActive() {
   if (searching.value) return
   let current = ''
@@ -369,70 +376,76 @@ const emptyBody = computed(() => {
 
 <template>
   <section class="roster">
-    <!-- 頁首：標題 ＋ 收錄總數（總數取全量行數，不隨搜索 / 篩選變化）。
-         與 h1「印家匯徵」重複的品類標籤（eyebrow）已刪；sub 只留收錄總數
-         （`data-roster-total` ＝ AC-771 鉤子，一字不動），檢索能力由搜索框 placeholder 承擔。 -->
+    <!-- 頁首（變體 B）：h1 恰一，行右端＝頁級動作【提交印人提案】（**常駐、無 `v-if` 門** ——
+         人人可提，與登錄態解耦）。副標題「收錄 N 位印人」整行退場；`data-roster-total` 鉤子
+         **換宿主**到 panel 條右端的「共 N 位」（語義不變：總量、與頁頭輪播同源同數）。 -->
     <header class="roster__head">
       <h1 class="roster__title">印家匯徵</h1>
-      <p class="roster__sub">
-        收錄 <b data-roster-total>{{ totalLabel }}</b> 位印人
-      </p>
+      <div class="roster__head-actions">
+        <button
+          class="btn btn--primary roster__submit"
+          type="button"
+          data-action="person-proposal-open"
+          data-person-proposal-entry="persons-index"
+          @click="openProposalEntry"
+        >
+          提交印人提案
+        </button>
+      </div>
     </header>
 
-    <!-- 控制條：搜索 ＋ 朝代篩選 ＋ 結果計數（黏頂，方便長列表翻查）。 -->
-    <div class="roster__bar" data-roster-bar>
-      <label class="roster__search">
-        <span class="roster__search-icon" aria-hidden="true">搜</span>
-        <input
-          v-model.trim="query"
-          class="roster__input"
-          type="search"
-          data-roster-search
-          placeholder="搜尋姓名、字、號、齋號（簡繁皆可）"
-          aria-label="搜尋印人"
-          autocomplete="off"
-        >
-        <button v-if="query" class="roster__clear" type="button" aria-label="清除" @click="query = ''">×</button>
-      </label>
-      <label v-if="dynastyOptions.length" class="roster__filter">
-        <select v-model="dynastyPick" class="roster__select" data-roster-dynasty aria-label="朝代篩選">
-          <option value="">全部朝代</option>
-          <option v-for="option in dynastyOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-        </select>
-      </label>
-      <button
-        class="btn btn--primary roster__submit"
-        type="button"
-        data-action="person-proposal-open"
-        data-person-proposal-entry="persons-index"
-        @click="openProposalEntry"
-      >
-        提交印人提案
-      </button>
-      <span class="roster__count" data-roster-count><b>{{ visibleLabel }}</b> 位</span>
-    </div>
-
-    <!-- A–Z 豎索引：只列有人的字母（含末尾 `#`）；搜索態整個不渲染。 -->
-    <nav v-if="indexLetters.length" class="roster__rail" aria-label="姓氏首字母索引">
-      <button
-        v-for="letter in indexLetters"
-        :key="letter"
-        class="roster__rail-btn"
-        :class="{ 'roster__rail-btn--on': letter === activeInitial }"
-        type="button"
-        :data-roster-index="letter"
-        :aria-label="`跳至 ${letter} 組`"
-        @click="jumpTo(letter)"
-      >
-        {{ letter }}
-      </button>
-    </nav>
-
-    <p v-if="searching" class="roster__note" data-roster-note>
-      檢索「<b>{{ query }}</b>」<span class="roster__dot">·</span>命中 <b>{{ visibleRows.length }}</b> 位<span class="roster__dot">·</span>依相關度排序
-    </p>
-
     <section class="panel roster__panel">
+      <!-- 控制條：搜索 ＋ 朝代篩選 ＋ 計數 —— 在 **panel 內、名錄之上**，
+           `position: sticky` 及其 `top` / `z-index` / 背景遮蓋已隨「黏頂取消」退場
+           （與另三頁「篩選條在 panel 裡、不黏頂」一致）。 -->
+      <div class="roster__bar" data-roster-bar>
+        <label class="roster__search">
+          <span class="roster__search-icon" aria-hidden="true">搜</span>
+          <input
+            v-model.trim="query"
+            class="roster__input"
+            type="search"
+            data-roster-search
+            placeholder="搜尋姓名、字、號、齋號（簡繁皆可）"
+            aria-label="搜尋印人"
+            autocomplete="off"
+          >
+          <button v-if="query" class="roster__clear" type="button" aria-label="清除" @click="query = ''">×</button>
+        </label>
+        <label v-if="dynastyOptions.length" class="roster__filter">
+          <select v-model="dynastyPick" class="roster__select" data-roster-dynasty aria-label="朝代篩選">
+            <option value="">全部朝代</option>
+            <option v-for="option in dynastyOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
+        </label>
+        <!-- 計數（右端）：恆顯**總量** `共 N 位`（`data-roster-total` 換宿主到此）；
+             只有 `searching || dynastyPick` 生效才另附 `· 命中 N 位`（`data-roster-count`）
+             ⇒ 無篩選時同一行**只有一個數字**、不重複。 -->
+        <div class="roster__tally">
+          <span class="roster__total">共 <b data-roster-total>{{ totalLabel }}</b> 位</span>
+          <span v-if="filtering" class="roster__hit">· 命中 <span class="roster__count" data-roster-count><b>{{ visibleLabel }}</b> 位</span></span>
+        </div>
+      </div>
+
+      <!-- A–Z 豎索引：只列有人的字母（含末尾 `#`）；搜索態整個不渲染。 -->
+      <nav v-if="indexLetters.length" class="roster__rail" aria-label="姓氏首字母索引">
+        <button
+          v-for="letter in indexLetters"
+          :key="letter"
+          class="roster__rail-btn"
+          :class="{ 'roster__rail-btn--on': letter === activeInitial }"
+          type="button"
+          :data-roster-index="letter"
+          :aria-label="`跳至 ${letter} 組`"
+          @click="jumpTo(letter)"
+        >
+          {{ letter }}
+        </button>
+      </nav>
+
+      <p v-if="searching" class="roster__note" data-roster-note>
+        檢索「<b>{{ query }}</b>」<span class="roster__dot">·</span>命中 <b>{{ visibleRows.length }}</b> 位<span class="roster__dot">·</span>依相關度排序
+      </p>
       <div class="panel__body roster__body" data-person-roster>
         <div v-if="!visibleRows.length" class="roster__empty" data-roster-empty>
           <p class="roster__empty-title">{{ emptyTitle }}</p>
@@ -497,41 +510,47 @@ const emptyBody = computed(() => {
       </div>
     </section>
 
-    <!-- 共用印人提案框（全站唯一一份表單；本頁由控制條常駐入口 / 底部徵集入口打開）。 -->
+    <!-- 共用印人提案框（全站唯一一份表單；本頁由 h1 行右端常駐入口 / 底部徵集入口打開）。 -->
     <PersonProposalDialog v-if="proposalOpen" @close="proposalOpen = false" />
   </section>
 </template>
 
 <style scoped>
 .roster {
-  --roster-bar-h: 68px;
   --roster-rail-h: 42px;
   position: relative;
 }
 
 .roster__head {
-  /* 上承 `--s-2` 起手；下不加內邊距、改用外邊距 —— 兄弟塊之間的節奏只能由 margin 給
-     （h1 行底邊 → 收錄行 24px ＝ sub 自身 `--s-5`；本塊底邊 → 控制條 24px ＝ 本 `--s-5`）。 */
-  padding: var(--s-2) 0 0;
+  /* 頁首塊與另三頁 `.page-head` 同形：flex 一行（h1 ＋ 行右端動作組），**上下不加內邊距**
+     （h1 自身 `margin: 0`）—— h1 底邊 → panel 頂邊的 24px 只由本塊 `margin-bottom` 給
+     （＝ `var(--s-5)`），不與 `.roster__panel` 的邊距疊加。 */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-4);
   margin-bottom: var(--s-5);
 }
 
 .roster__title {
-  margin: var(--s-3) 0 0;
-  font-size: var(--t-3xl);
-  letter-spacing: 0.24em;
+  /* 與另三頁 `.page-head h1` **逐值同形**（變體 B 收口，現取 `base.css` 的 `.page-head h1` ＋
+     `h1` 重置實測值）：字號 `--t-2xl` ＝ 26px、字距 `0.04em` ＝ 1.04px、字重 600。
+     原 `--t-3xl`（34px）／ `0.24em`（8.16px）退場。 */
+  margin: 0;
+  font-size: var(--t-2xl);
+  letter-spacing: 0.04em;
+  font-weight: 600;
 }
 
-.roster__sub {
-  /* 與 h1 行保持 `--s-5` 縱向節奏（原 `--s-2`）。 */
-  margin: var(--s-5) 0 0;
-  color: var(--c-text-muted);
-  font-size: var(--t-md);
-  letter-spacing: 0.03em;
-}
-
-.roster__sub b {
-  color: var(--c-text);
+/* h1 行右端：頁級動作【提交印人提案】單獨成組（不被 `space-between` 拆散）；
+   組內逐字 `display:flex; align-items:center; gap:var(--s-3); margin-left:auto`（與
+   `.square__head-actions` / `.books__head-actions` / `.publishers__head-actions` 同規）。 */
+.roster__head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-left: auto;
 }
 
 .roster__dot {
@@ -539,18 +558,13 @@ const emptyBody = computed(() => {
   color: var(--c-text-muted);
 }
 
-/* ------------------------------ 控制條 ------------------------------ */
+/* ------------------------------ 控制條（panel 內、不黏頂） ------------------------------ */
 .roster__bar {
-  position: sticky;
-  top: var(--layout-header-h);
-  z-index: 15;
   display: flex;
   align-items: center;
   gap: var(--s-3);
   flex-wrap: wrap;
   padding: var(--s-3) 0;
-  background: var(--c-bg);
-  border-bottom: 1px solid var(--c-line);
 }
 
 .roster__search {
@@ -620,14 +634,19 @@ const emptyBody = computed(() => {
   cursor: pointer;
 }
 
-.roster__count {
+/* 計數（panel 條右端）：`.roster__tally` 恆顯總量；`data-roster-count` 掛在「命中」段內
+   （只有 `filtering` 真時該段才渲染 ⇒ 鉤子隨段不渲染，無篩選時不重複顯示兩個數）。 */
+.roster__tally {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
   margin-left: auto;
   color: var(--c-text-muted);
-  font-size: var(--t-sm);
+  font-size: var(--t-md);
   white-space: nowrap;
 }
 
-.roster__count b {
+.roster__tally b {
   color: var(--c-text);
   font-size: var(--t-lg);
 }
@@ -685,7 +704,9 @@ const emptyBody = computed(() => {
 }
 
 .roster__panel {
-  margin-top: var(--s-4);
+  /* `margin-top: 0`：h1 底邊 → panel 頂邊的 24px 全由 `.roster__head` 的 `margin-bottom`
+     （`var(--s-5)`）給，不與本塊邊距疊加（變體 B ②）。 */
+  margin-top: 0;
   padding: var(--s-2) var(--s-4) var(--s-4);
 }
 
@@ -716,8 +737,10 @@ const emptyBody = computed(() => {
 
 /* ------------------------------ 組頭 ------------------------------ */
 .roster__group {
+  /* 組頭黏頂只避**站頭**：控制條已不黏頂（`.roster__bar` 並入 panel 且去 `sticky`），
+     故 `top` / `scroll-margin-top` 由 `calc(header + 舊控制條 68px)` 收到 `header` 本身。 */
   position: sticky;
-  top: calc(var(--layout-header-h) + var(--roster-bar-h));
+  top: var(--layout-header-h);
   z-index: 10;
   display: flex;
   align-items: baseline;
@@ -725,7 +748,7 @@ const emptyBody = computed(() => {
   padding: var(--s-3) 0 var(--s-2);
   background: var(--slot-panel-bg);
   border-bottom: 1px solid var(--c-line);
-  scroll-margin-top: calc(var(--layout-header-h) + var(--roster-bar-h) - 2px);
+  scroll-margin-top: calc(var(--layout-header-h) - 2px);
 }
 
 .roster__letter {
@@ -864,15 +887,16 @@ const emptyBody = computed(() => {
 
 /* ------------------------------ 窄屏（≤640px）：索引轉橫排黏頂 ------------------------------ */
 @media (max-width: 640px) {
+  /* 控制條已不黏頂 ⇒ 原 `position: static`（關黏頂用）退場，只留窄屏內邊距微調。 */
   .roster__bar {
-    position: static;
     padding: var(--s-2) 0 var(--s-3);
   }
 
-  .roster__count {
+  /* 計數整組回落一行、靠右（原 `.roster__count` 窄屏口徑，宿主換成 `.roster__tally`）。 */
+  .roster__tally {
     margin-left: 0;
     width: 100%;
-    text-align: right;
+    justify-content: flex-end;
   }
 
   .roster__rail {
