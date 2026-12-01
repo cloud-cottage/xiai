@@ -656,33 +656,32 @@ async function confirmClearLocal() {
 <template>
   <section>
     <div class="page-head square__head">
-      <div>
-        <h1>璽印匯類</h1>
-        <p>歷代印章與印面彙集於此，可按朝代、印面內容、印面風格與大類篩選，亦可查看印面詳情。</p>
+      <h1>璽印匯類</h1>
+      <div class="square__head-actions">
+        <button
+          v-if="canUploadSeal"
+          class="btn btn--primary btn--admin"
+          type="button"
+          data-admin-action="upload-seal"
+          @click="uploadOpen = true"
+        >
+          <AdminBadge />
+          上傳印章
+        </button>
+        <!-- 「清除本機資料」（管理员专属）：非管理员 / 游客 ⇒ **不渲染**（DOM 零命中；
+             不得 CSS 隐藏 / `disabled` 冒充）。钩子只用 `data-action="local-db-clear"`
+             （**不新增 `data-admin-action` 取值**，管理员钩子取值集合仍为规范冻结值）。 -->
+        <button
+          v-if="canClearLocal"
+          class="btn btn--ghost btn--admin"
+          type="button"
+          data-action="local-db-clear"
+          @click="askClearLocal"
+        >
+          <AdminBadge />
+          清除本機資料
+        </button>
       </div>
-      <button
-        v-if="canUploadSeal"
-        class="btn btn--primary btn--admin"
-        type="button"
-        data-admin-action="upload-seal"
-        @click="uploadOpen = true"
-      >
-        <AdminBadge />
-        上傳印章
-      </button>
-      <!-- 「清除本機資料」（管理员专属）：非管理员 / 游客 ⇒ **不渲染**（DOM 零命中；
-           不得 CSS 隐藏 / `disabled` 冒充）。钩子只用 `data-action="local-db-clear"`
-           （**不新增 `data-admin-action` 取值**，管理员钩子取值集合仍为规范冻结值）。 -->
-      <button
-        v-if="canClearLocal"
-        class="btn btn--ghost btn--admin"
-        type="button"
-        data-action="local-db-clear"
-        @click="askClearLocal"
-      >
-        <AdminBadge />
-        清除本機資料
-      </button>
     </div>
 
     <!-- **孤兒印章行提示**（本機有、雲端快照沒有 ⇒ 已不再渲染，只提示＋給同一入口）。
@@ -950,9 +949,19 @@ async function confirmClearLocal() {
 <style scoped>
 .square__head {
   display: flex;
-  align-items: flex-start;
+  /* 窄屏：右端動作組（上傳印章 ＋ 清除本機資料）整組換行回落；1440 檔恆在 h1 同行。 */
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--s-4);
+  gap: var(--s-3) var(--s-4);
+}
+
+/* h1 行右端：兩顆管理鈕同組（不被 space-between 拆散），間距只用既有令牌。 */
+.square__head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-left: auto;
 }
 
 /* 頁頭統計行樣式已**整體遷入**全局單點 `.page-stats`（`src/styles/base.css`，spec §3.110.2）；
