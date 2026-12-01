@@ -20,6 +20,9 @@ defineProps({
   style: { type: String, default: '' },
   sealClass: { type: String, default: '' },
   total: { type: Number, default: 0 },
+  /* 底行前缀（`/` 搜索态）：非空 ⇒ 底行逐字 `檢索「X」· 共 N 枚`；空 ⇒ 只顯 `共 N 枚`。
+     计数仍取服务端 `total`（本组件不改取数）。 */
+  keyword: { type: String, default: '' },
   /* 真源常量未就绪时的**可读降级提示**（空串 ⇒ 不渲染）。 */
   degraded: { type: String, default: '' }
 })
@@ -137,7 +140,8 @@ const emit = defineEmits(['update:dynasty', 'update:content', 'update:style', 'u
     <p v-if="degraded" class="filter-bar__degraded" data-filter-degraded>{{ degraded }}</p>
 
     <div class="filter-bar__foot">
-      <span>共 {{ total }} 枚</span>
+      <!-- 底行 ＝ 總量計數唯一落點（AC-1068）：搜索态逐字 `檢索「X」· 共 N 枚`；静息态只顯 `共 N 枚`。 -->
+      <span><template v-if="keyword">檢索「{{ keyword }}」· </template>共 {{ total }} 枚</span>
       <button type="button" class="filter-bar__reset" @click="emit('reset')">重置篩選</button>
     </div>
   </section>

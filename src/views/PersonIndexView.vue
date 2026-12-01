@@ -135,8 +135,8 @@ const query = ref('')
 const dynastyPick = ref('')
 const searching = computed(() => textOf(query.value) !== '')
 
-/* **篩選是否生效**（搜索詞非空 **或** 朝代已選）：決定 panel 條右端要不要另附「命中 N 位」。
-   無篩選時只顯總量 ⇒ 同一行**不得**出現兩個相同數字。 */
+/* **篩選是否生效**（搜索詞非空 **或** 朝代已選）：決定 note（唯一「命中」落點）要不要渲染。
+   panel 計數位恒只顯「共 N 位」⇒ 同屏「命中」恒恰一處（常態 0）。 */
 const filtering = computed(() => searching.value || textOf(dynastyPick.value) !== '')
 
 /** 朝代選項（按庫內實際值；全員皆無朝代 ⇒ 空數組 ⇒ 篩選器不渲染）。 */
@@ -418,12 +418,10 @@ const emptyBody = computed(() => {
             <option v-for="option in dynastyOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
         </label>
-        <!-- 計數（右端）：恆顯**總量** `共 N 位`（`data-roster-total` 換宿主到此）；
-             只有 `searching || dynastyPick` 生效才另附 `· 命中 N 位`（`data-roster-count`）
-             ⇒ 無篩選時同一行**只有一個數字**、不重複。 -->
+        <!-- 計數（右端）：恆顯**總量** `共 N 位`（`data-roster-total` 換宿主到此）。
+             「命中 M 位」**不在 tally** —— 只在下方 note（`AC-1068`：同屏「命中」恒恰一處）。 -->
         <div class="roster__tally">
           <span class="roster__total">共 <b data-roster-total>{{ totalLabel }}</b> 位</span>
-          <span v-if="filtering" class="roster__hit">· 命中 <span class="roster__count" data-roster-count><b>{{ visibleLabel }}</b> 位</span></span>
         </div>
       </div>
 
@@ -443,9 +441,10 @@ const emptyBody = computed(() => {
         </button>
       </nav>
 
-      <p v-if="searching" class="roster__note" data-roster-note>
-        檢索「<b>{{ query }}</b>」<span class="roster__dot">·</span>命中 <b>{{ visibleRows.length }}</b> 位<span class="roster__dot">·</span>依相關度排序
-      </p>
+      <!-- note ＝ **唯一**「命中 M 位」落點（panel 計數位恒只顯「共 N 位」）：
+           搜索態保留現句；朝代態（非搜索）顯「朝代：X · 命中 M 位」；
+           兩態皆未生效 ⇒ 整段不渲染、`data-roster-count` 隨段 DOM 0。 -->
+      <p v-if="filtering" class="roster__note" data-roster-note><template v-if="searching">檢索「<b>{{ query }}</b>」<span class="roster__dot">·</span></template><template v-else>朝代：{{ dynastyPick }} · </template>命中 <span class="roster__count" data-roster-count><b>{{ visibleLabel }}</b> 位</span><template v-if="searching"><span class="roster__dot">·</span>依相關度排序</template></p>
       <div class="panel__body roster__body" data-person-roster>
         <div v-if="!visibleRows.length" class="roster__empty" data-roster-empty>
           <p class="roster__empty-title">{{ emptyTitle }}</p>
@@ -634,8 +633,9 @@ const emptyBody = computed(() => {
   cursor: pointer;
 }
 
-/* 計數（panel 條右端）：`.roster__tally` 恆顯總量；`data-roster-count` 掛在「命中」段內
-   （只有 `filtering` 真時該段才渲染 ⇒ 鉤子隨段不渲染，無篩選時不重複顯示兩個數）。 */
+/* 計數（panel 條右端）：`.roster__tally` 恆顯**總量**（不含命中段）；
+   `data-roster-count` 掛在 **note** 的「命中」段內（只有 `filtering` 真時 note 才渲染
+   ⇒ 鉤子隨段不渲染，常態 DOM 0、同屏命中恒一處）。 */
 .roster__tally {
   display: flex;
   align-items: baseline;

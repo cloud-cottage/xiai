@@ -732,6 +732,7 @@ async function confirmClearLocal() {
       :style="style"
       :seal-class="sealClass"
       :total="totalCount"
+      :keyword="keyword"
       :degraded="FILTER_DEGRADED"
       @update:dynasty="(value) => applyQuery({ dynasty: value })"
       @update:content="(value) => applyQuery({ content: value })"
@@ -745,13 +746,14 @@ async function confirmClearLocal() {
 
     <!-- **關鍵詞已下推服務端全庫檢索**（請求第 7 鍵 `q`）：「共 N 枚」一律取服務端 `total`，
          不再上屏「只覆已載入頁」的降級計數與其配套提示（規範 §3.81.7 / `AC-723`）。
+         **卡片模式的獨立搜索摘要行已整行刪除**（AC-1068）：關鍵詞改由篩選區底行
+         （`FilterBar` 的 `.filter-bar__foot`）承接，有搜索時該底行逐字
+         `檢索「X」· 共 N 枚`；本頁「共 N 枚」只剩底行 ＋ 分頁尾巴兩處。
          **影像模式（裁定件 ④）**：`total` ＝ **命中印章數（枚）**、已載入數 ＝ **影像張數** ——
-         兩者分開寫，**禁止**把 `total` 當影像張數上屏。 -->
-    <p v-if="keyword && !imageView" class="square__keyword" data-square-keyword>
-      當前檢索「{{ keyword }}」：共 {{ totalCount }} 枚
-    </p>
+         兩者分開寫，**禁止**把 `total` 當影像張數上屏；該態命中行（`data-square-keyword`）屬
+         影像語義（命中枚數 / 已載入張數，不含「共 N 枚」），保留不動。 -->
     <p
-      v-else-if="keyword && imageView && !imageError && imageTotal > 0"
+      v-if="keyword && imageView && !imageError && imageTotal > 0"
       class="square__keyword"
       data-square-keyword
     >
