@@ -466,21 +466,18 @@ function onShareChanged() {
 <template>
   <section>
     <div class="page-head drive__head">
-      <div>
-        <h1>我的雲盤</h1>
-        <p>
-          資料夾只存放印章的引用：存入不複製印章本體，移出只移出引用，印章仍在藏品庫中；
-          同一個資料夾內的印章按加入時間倒序排列。
-        </p>
+      <h1>我的雲盤</h1>
+      <!-- h1 行右端：頁級動作組（不被 space-between 拆散；間距只用既有令牌）。 -->
+      <div class="drive__head-actions">
+        <button
+          class="btn btn--primary"
+          type="button"
+          data-drive-action="new-folder"
+          @click="openCreate"
+        >
+          新增資料夾
+        </button>
       </div>
-      <button
-        class="btn btn--primary"
-        type="button"
-        data-drive-action="new-folder"
-        @click="openCreate"
-      >
-        新增資料夾
-      </button>
     </div>
 
     <p v-if="feedback" class="notice drive__notice" data-drive-feedback="my-drive">{{ feedback }}</p>
@@ -587,14 +584,11 @@ function onShareChanged() {
 
     <!-- 资料夹清单（未选中资料夹时）：**卡片矩陣 5 × 10 ＝ 50 位**，不足留空位。 -->
     <section v-else class="panel" data-drive-folder="list">
-      <div class="panel__head">
-        <h2>我的資料夾</h2>
+      <div class="panel__body">
         <span class="drive-matrix__hint" data-drive-matrix="hint">
           共 {{ folders.length }} 個資料夾（矩陣 {{ MATRIX_COLUMNS }} × {{ MATRIX_ROWS }} ＝
           {{ MATRIX_SLOTS }} 位）
         </span>
-      </div>
-      <div class="panel__body">
         <div ref="matrixRef" class="drive-matrix" data-drive-matrix="grid">
           <article
             v-for="slot in matrixSlots"
@@ -766,9 +760,19 @@ function onShareChanged() {
 <style scoped>
 .drive__head {
   display: flex;
-  align-items: flex-start;
+  /* 窄屏：右端動作組（新增資料夾）整組換行回落；1440 檔恆在 h1 同行。 */
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: var(--s-4);
+}
+
+/* h1 行右端：頁級動作同組（不被 space-between 拆散），間距只用既有令牌。 */
+.drive__head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-left: auto;
 }
 
 .drive__notice {
@@ -827,8 +831,10 @@ function onShareChanged() {
 }
 
 .drive-matrix__hint {
+  display: block;
+  margin-bottom: var(--s-3);
   color: var(--c-text-muted);
-  font-size: var(--t-xs);
+  font-size: var(--t-sm);
 }
 
 .drive-matrix__slot {
