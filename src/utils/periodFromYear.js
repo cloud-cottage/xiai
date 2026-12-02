@@ -1,14 +1,16 @@
 /**
  * 玺爱 · **生年分期（单一真源）** —— 出生年 → 分期名 / 「生于…」上屏文案
  * ================================================================================
- * 本文件是**唯一**的年段表与判定实现：视图（`PersonDetailView.vue` 页首「生年」项）
- * 与日后第二个「成于…」字段都读这里，**不各自拼第二套年段**。
+ * 本文件是**唯一**的年段表与判定实现：视图（`PersonDetailView.vue` 页首「生年」项 ＋
+ * 「成熟年代」项）都读这里，**不各自拼第二套年段**。
  *
- * 双前缀形态（第二字段零成本复用）：
+ * 双前缀形态（第二字段零成本复用，**已落地**）：
  *   · `PERIOD_RANGES` ＝ 表常量，只存**纯分期名**（`{name, from, to}`，如 `清中叶`），
- *     **不把「生于」写进表**；
- *   · `periodLabel(year)`      → `清中叶`  （分期名本体；第二个字段换前缀时复用）；
- *   · `birthPeriodLabel(year)` → `生于清中叶` （本单上屏文案；前缀 `生于` 逐字）。
+ *     **不把「生于」「成于」写进表**；
+ *   · `periodLabel(year)`       → `清中叶`  （分期名本体；两个字段换前缀时复用）；
+ *   · `birthPeriodLabel(year)`  → `生于清中叶` （生年上屏文案；前缀 `BIRTH_PREFIX` 逐字）；
+ *   · `maturePeriodLabel(year)` → `成于清中叶` （成熟年代上屏文案；前缀 `MATURE_PREFIX` 逐字，
+ *     判定同走 `periodNameOf` ⇒ 与生于**逐桶同源、只差前缀**）。
  *
  * 年段表（**19 桶**，按年份升序；`from` ＝ 该段首年、`to` ＝ 该段**末年（含）**，
  * 相邻段恒 `下一 from ＝ 上一 to ＋ 1` ⇒ 整表连续、无洞、无重叠）：
@@ -39,6 +41,9 @@ export const PERIOD_OPEN_END_MAX = 2100
 
 /** 「生于」前缀（**只此一处**；表里不带前缀 ⇒ 第二个字段换前缀不必改表）。 */
 const BIRTH_PREFIX = '生于'
+
+/** 「成于」前缀（**成熟年代字段单点**；与 `BIRTH_PREFIX` 同形不同字，表里同样不带）。 */
+export const MATURE_PREFIX = '成于'
 
 /**
  * 年段表（**19 桶**；按年份升序，便于顺序匹配与通读）。
@@ -118,4 +123,16 @@ export function periodLabel(value) {
 export function birthPeriodLabel(value) {
   const name = periodNameOf(value)
   return name ? `${BIRTH_PREFIX}${name}` : ''
+}
+
+/**
+ * 成熟年代上屏文案：`成于` ＋ 分期名（如 `成于清中叶`）—— 与 `birthPeriodLabel` **同形**，
+ * 同走 `periodNameOf`（**同一张 `PERIOD_RANGES` 表，不另建表**），仅换前缀 `MATURE_PREFIX`。
+ * 缺值 / 表外 ⇒ `''`（视图据此整块不渲染）。
+ * @param {*} value 成熟年代（数字 / 数字串）
+ * @returns {string} 完整文案串，或 `''`
+ */
+export function maturePeriodLabel(value) {
+  const name = periodNameOf(value)
+  return name ? `${MATURE_PREFIX}${name}` : ''
 }

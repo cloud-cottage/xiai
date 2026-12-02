@@ -4915,10 +4915,10 @@ async function onImageBookChange(imageId, event) {
                   data-person-proposal-entry="correction-dialog"
                   @click="openPersonProposal"
                 >
-                  提交印人提案
+                  舉薦印人
                 </button>
                 <span class="field__hint">
-                  庫中無此人 ⇒ 可先提交印人提案（提案框開在本彈窗之上，本彈窗保持現狀、已填內容不丟），經{{ ADMIN_LABEL }}審覈通過後即可在此選中。
+                  庫中無此人 ⇒ 可先舉薦印人（提案框開在本彈窗之上，本彈窗保持現狀、已填內容不丟），經{{ ADMIN_LABEL }}審覈通過後即可在此選中。
                 </span>
               </template>
             </template>

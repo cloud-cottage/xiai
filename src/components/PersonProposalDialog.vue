@@ -13,7 +13,8 @@
  * 硬口径（逐条沿用，不得放宽）：
  *   · 提交 ⇒ `persons.submitPersonProposal` ⇒ 落 `PENDING` ⇒ 管理员在 `/my/corrections`
  *     「待審印人提案」采纳 / 驳回；**不新增 op、不新增 reason 字面值、不改载荷键面**。
- *   · **全部 13 个文本框都有一个简繁开关图标**（新建的开关图标组件，2026-11-14 選型）：
+ *   · **全部 14 个文本框都有一个简繁开关图标**（新建的开关图标组件，2026-11-14 選型；
+ *     本单新增「成熟年代」框 ⇒ 13 → 14，仍逐框 1 : 1）：
  *     开关式 —— 一个图标反复点按即在简体／繁体之间来回切，**不含撤销**；
  *     繁体录入仍是**软提示、不强制、不拒收、不自动改写**（全空亦可提交），
  *     提交值＝用户所见当前值，逐字（沿「不转用户输入」口径）。
@@ -47,6 +48,7 @@ const form = reactive({
   alias: '',
   birthYear: '',
   deathYear: '',
+  matureYear: '',
   cbdbId: '',
   nativePlace: '',
   biography: '',
@@ -63,6 +65,7 @@ function resetForm() {
   form.alias = ''
   form.birthYear = ''
   form.deathYear = ''
+  form.matureYear = ''
   form.cbdbId = ''
   form.nativePlace = ''
   form.biography = ''
@@ -77,8 +80,30 @@ function close() {
   emit('close')
 }
 
+/**
+ * 成熟年代**前端整数校验**（提交前调用；本单，与详情页编辑表单同口径）：
+ * 留空 ⇒ 通过（可空）；非整数 / 非四位左右范围（`1000–9999`）⇒ 返回就地错误文案，
+ * `submit` 据此**不发任何请求**（走本弹窗既有反馈行 `data-person-proposal-feedback` 上屏）。
+ * @param {*} value 表单原值（字符串）
+ * @returns {string} 错误文案（可空 ⇒ 通过）
+ */
+function matureYearInputError(value) {
+  const text = value === null || value === undefined ? '' : String(value).trim()
+  if (text === '') return ''
+  const year = /^\d+$/.test(text) ? Number(text) : NaN
+  return Number.isInteger(year) && year >= 1000 && year <= 9999
+    ? ''
+    : '成熟年代格式不正確：須為 1000–9999 的年份整數（如 1850）；本次未提交。'
+}
+
 async function submit() {
   if (busy.value) return
+  /* **提交前前端整数校验（本单）**：非整数 / 非四位左右范围 ⇒ 就地错误提示、**零请求**。 */
+  const matureError = matureYearInputError(form.matureYear)
+  if (matureError) {
+    feedback.value = matureError
+    return
+  }
   busy.value = true
   try {
     /* 写面门在服务层（`userWriteGate('submitPersonProposal', …)`）⇒ 必须 `await`。 */
@@ -91,6 +116,8 @@ async function submit() {
       aliasNames: form.alias,
       birthYear: form.birthYear,
       deathYear: form.deathYear,
+      /* 成熟年代（本单）：**键名 `mature_year`**，随提案一并提交（服务端键面由服务端单收口）。 */
+      mature_year: form.matureYear,
       cbdbId: form.cbdbId,
       /* 四扩字段（正字段，繁体为正）：逐字提交；不强制、不拒收、不自动改写。 */
       nativePlace: form.nativePlace,
@@ -116,13 +143,13 @@ useEscToClose({ onCancel: close, isBusy: () => busy.value })
     class="proposal-mask"
     role="dialog"
     aria-modal="true"
-    aria-label="提交印人提案"
+    aria-label="舉薦印人"
     data-person-proposal-dialog
   >
     <div class="proposal-box">
-      <h3 class="proposal-box__title">提交印人提案</h3>
+      <h3 class="proposal-box__title">舉薦印人</h3>
       <p class="proposal-box__lede">
-        庫中無此人時提交本提案；提交後為待審狀態，經{{ ADMIN_LABEL }}審覈通過即入印人名錄。
+        庫中無此人時送出本則舉薦；提交後為待審狀態，經{{ ADMIN_LABEL }}審覈通過即入印人名錄。
       </p>
 
       <!-- 繁体录入口径：软提示（不强制、不拒收、不自动改写）；逐欄旁的开关图标由用户自行点按。 -->
@@ -177,6 +204,13 @@ useEscToClose({ onCancel: close, isBusy: () => busy.value })
         <div class="field__row">
           <input id="pp-death" v-model="form.deathYear" type="text" data-person-proposal-death />
           <TextTransformToggle v-model="form.deathYear" field-label="卒年" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="pp-mature-year">成熟年代（公元，可空）</label>
+        <div class="field__row">
+          <input id="pp-mature-year" v-model="form.matureYear" type="text" data-person-proposal-mature-year />
+          <TextTransformToggle v-model="form.matureYear" field-label="成熟年代" />
         </div>
       </div>
       <div class="field">
@@ -236,7 +270,7 @@ useEscToClose({ onCancel: close, isBusy: () => busy.value })
           :disabled="busy"
           @click="submit"
         >
-          {{ busy ? '提交中…' : '提交提案' }}
+          {{ busy ? '提交中…' : '送出舉薦' }}
         </button>
       </div>
     </div>

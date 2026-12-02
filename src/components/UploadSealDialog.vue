@@ -183,7 +183,7 @@ function sealClassDenial() {
    該分支永不可達（見上方①）；判據一字不改 —— 仍只看 `form.author` 是否為非空串。 */
 function authorDenial() {
   if (String(form.author || '').trim()) return ''
-  return '請選擇作者（印人）；庫中無此人請先提交印人提案，再回來上傳。'
+  return '請選擇作者（印人）；庫中無此人請先舉薦印人，再回來上傳。'
 }
 
 /** 【印文】留空 ⇒ 可讀繁體提示（空串 ＝ 放行）。 */
@@ -687,10 +687,10 @@ onBeforeUnmount(() => {
             data-person-proposal-entry="upload-seal"
             @click="openPersonProposal"
           >
-            提交印人提案
+            舉薦印人
           </button>
           <span class="field__hint">
-            庫中無此人 ⇒ 可先提交印人提案，經{{ ADMIN_LABEL }}審覈通過後即可在此選中（本框保持打開）。
+            庫中無此人 ⇒ 可先舉薦印人，經{{ ADMIN_LABEL }}審覈通過後即可在此選中（本框保持打開）。
           </span>
         </template>
       </div>

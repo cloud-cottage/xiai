@@ -1336,7 +1336,7 @@ const e3Source = mutate(
     return deny(
       REASONS.INVALID_VALUE,
       \`作者（author_person_id：\${authorPersonIdIn}）尚未收入印人庫 ⇒ 拒絕建書；\` +
-        '請先提交印人提案並經採納；本次零寫入。'
+        '請先舉薦印人並經採納；本次零寫入。'
     )
   }
   const authorIdOfRow = text(personRow.id) || text(personRow.code)`,

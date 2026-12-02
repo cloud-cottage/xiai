@@ -526,6 +526,9 @@ export async function submitPersonProposal({
   aliasNames = [],
   birthYear = null,
   deathYear = null,
+  /* **成熟年代（本单）**：键名 `mature_year`（提案通道 18 → 19 键，与服务端封闭面同名）；
+     值域整数或空（提交前表单已做整数校验），此处**逐字透传**、不改写。 */
+  mature_year = '',
   cbdbId = '',
   cardId = '',
   /* **批 2（v1.54｜§3.54.13 / §4.1.16；人类已拍 ①）**：用户提案表单亦收四扩字段
@@ -539,7 +542,7 @@ export async function submitPersonProposal({
   note = ''
 } = {}) {
   const user = currentUser()
-  if (!user) return { ok: false, message: '請先登錄後再提交印人提案' }
+  if (!user) return { ok: false, message: '請先登錄後再舉薦印人' }
 
   const family = String(familyName || '').trim()
   const given = String(givenName || '').trim()
@@ -562,6 +565,8 @@ export async function submitPersonProposal({
 
   const birth = toIntOrNull(birthYear)
   const death = toIntOrNull(deathYear)
+  /* 成熟年代：`null` / `undefined` / 空（含纯空白）⇒ `''`（服务端归一 `null` ＝ 未填）；其余原样透传。 */
+  const mature = mature_year === null || mature_year === undefined ? '' : String(mature_year).trim()
   const cbdb = String(cbdbId || '').trim()
   const card = String(cardId || '').trim()
 
@@ -573,7 +578,7 @@ export async function submitPersonProposal({
     return {
       ok: false,
       reason: 'DUPLICATE_VALUE',
-      message: '同一印人（姓名 ＋ 生卒 ＋ cbdb_id）已有待審提案 ⇒ 只允許一人提交；本次零寫入。'
+      message: '同一印人（姓名 ＋ 生卒 ＋ cbdb_id）已有待審舉薦 ⇒ 只允許一人提交；本次零寫入。'
     }
   }
 
@@ -581,9 +586,9 @@ export async function submitPersonProposal({
      经登录令牌写面门 `userWriteGate`（含令牌自愈）。载荷键面**逐字**取服务端封闭面
      （云函数 `xiai-user-token/lib/ops.js::PERSON_PROPOSAL_ALLOWED_KEYS`：`batch_id` /
      `target_person_id` / `family_name` / `given_name` / `courtesy_names` / `art_names` /
-     `alias_names` / `birth_year` / `death_year` / `cbdb_id` / `card_id` / `native_place` /
-     `biography` / `source` / `source_id` / `native_place_chs` / `biography_chs` / `note`
-     —— **恰 18 键，与云函数逐字同集**；批 2 由 12 键扩为 18 键）；
+     `alias_names` / `birth_year` / `death_year` / `mature_year` / `cbdb_id` / `card_id` /
+     `native_place` / `biography` / `source` / `source_id` / `native_place_chs` / `biography_chs` / `note`
+     —— **恰 19 键，与云函数逐字同集**；批 2 由 12 键扩为 18 键、本单 18 → 19（＋`mature_year`））；
      **提交人由服务端从令牌派生**（载荷里的身份类键被服务端拒 ⇒ `INVALID_FIELD` ＋ 零写入）。 */
   const payload = {
     batch_id: batch,
@@ -595,6 +600,8 @@ export async function submitPersonProposal({
     alias_names: alias,
     birth_year: birth,
     death_year: death,
+    /* **成熟年代（本单）**：键名 `mature_year`，随提案一并提交（`''` ⇒ 服务端归一 `null`）。 */
+    mature_year: mature,
     cbdb_id: cbdb,
     card_id: card,
     /* **四扩字段（正字段，繁体为正）＋ 两繁简副字段**：逐字透传，**不做任何转换改写**。 */
@@ -624,6 +631,8 @@ export async function submitPersonProposal({
       alias_names: alias,
       birth_year: birth,
       death_year: death,
+      /* **成熟年代（本单）**：与云端提案行同形 —— 整数年份或 `null`（`''` ⇒ `null`）。 */
+      mature_year: mature === '' ? null : /^[+-]?\d+$/.test(mature) ? Number(mature) : mature,
       cbdb_id: cbdb,
       card_id: card,
       /* **四扩字段 ＋ 两繁简副字段**（local-dev 本地权威行；逐字透传，零转换）。 */
@@ -646,7 +655,7 @@ export async function submitPersonProposal({
       ok: true,
       row,
       authority: 'LOCAL_DEV',
-      message: `已提交印人提案，待${ADMIN_LABEL}審覈（dev / 離線形態，非正式寫入路徑）`
+      message: `已舉薦印人，待${ADMIN_LABEL}審覈（dev / 離線形態，非正式寫入路徑）`
     }
   }
 
@@ -665,7 +674,7 @@ export async function submitPersonProposal({
     row: serverRow,
     authority: 'SERVER',
     docId: gate.docId,
-    message: `已提交印人提案，待${ADMIN_LABEL}審覈`
+    message: `已舉薦印人，待${ADMIN_LABEL}審覈`
   }
 }
 
@@ -688,7 +697,7 @@ export function listMyPersonProposals() {
 export function listPendingPersonProposalsForAdmin(actor) {
   const who = actor || currentUser()
   if (!canReviewPersonProposals(who)) {
-    return { ok: false, reason: 'FORBIDDEN', message: `僅${ADMIN_LABEL}可以查看全部用戶的待審印人提案` }
+    return { ok: false, reason: 'FORBIDDEN', message: `僅${ADMIN_LABEL}可以查看全部用戶的待審舉薦` }
   }
   const rows = listPersonProposalRows()
     .filter((row) => normalizeProposalStatus(row && row.status) === PERSON_PROPOSAL_STATUS.PENDING)
@@ -773,7 +782,7 @@ function acceptPersonProposal(proposal, actor, at) {
 export async function reviewPersonProposal(actor, proposalId, decision, note = '') {
   const who = actor || currentUser()
   if (!canReviewPersonProposals(who)) {
-    return { ok: false, reason: 'FORBIDDEN', message: `僅${ADMIN_LABEL}可以審覈印人提案` }
+    return { ok: false, reason: 'FORBIDDEN', message: `僅${ADMIN_LABEL}可以審覈舉薦` }
   }
   /* **写面接线（本单）**：与 `corrections.review` **同一通道** —— 登录令牌写面门 `userWriteGate`
      （含令牌自愈）。载荷键面**逐字**取服务端封闭面
@@ -800,7 +809,7 @@ export async function reviewPersonProposal(actor, proposalId, decision, note = '
         accepted,
         row: null,
         reconciled: true,
-        message: `雲端已${accepted ? '採納' : '駁回'}印人提案；本機鏡像已按雲端權威更正。`
+        message: `雲端已${accepted ? '採納' : '駁回'}舉薦；本機鏡像已按雲端權威更正。`
       }
     }
   }
@@ -822,7 +831,7 @@ function applyPersonProposalDecision(who, proposalId, decision, note) {
     return { ok: false, reason: 'INVALID_VALUE', message: `駁回理由不得超過 ${MAX_REVIEW_NOTE_LENGTH} 字；本次零寫入。` }
   }
   const id = String(proposalId === null || proposalId === undefined ? '' : proposalId).trim()
-  if (!id) return { ok: false, reason: 'MISSING_REQUIRED', message: '缺少要審覈的印人提案標識；本次零寫入。' }
+  if (!id) return { ok: false, reason: 'MISSING_REQUIRED', message: '缺少要審覈的印人舉薦標識；本次零寫入。' }
   const normalized = normalizeDecision(decision)
   if (!normalized) {
     return {
@@ -833,9 +842,9 @@ function applyPersonProposalDecision(who, proposalId, decision, note) {
   }
   const rows = listPersonProposalRows()
   const target = rows.find((row) => String((row && row.id) || '') === id)
-  if (!target) return { ok: false, reason: 'NOT_FOUND', message: '未找到該印人提案；本次零寫入。' }
+  if (!target) return { ok: false, reason: 'NOT_FOUND', message: '未找到該舉薦；本次零寫入。' }
   if (normalizeProposalStatus(target.status) !== PERSON_PROPOSAL_STATUS.PENDING) {
-    return { ok: false, reason: 'ALREADY_REVIEWED', message: '該印人提案已審覈，不可重複處理（終態不回退）；本次零寫入。' }
+    return { ok: false, reason: 'ALREADY_REVIEWED', message: '該舉薦已審覈，不可重複處理（終態不回退）；本次零寫入。' }
   }
   const accepted = normalized === PERSON_PROPOSAL_STATUS.ACCEPTED
   const at = nowIso()
@@ -855,7 +864,7 @@ function applyPersonProposalDecision(who, proposalId, decision, note) {
     status: normalized,
     accepted,
     row: personRow,
-    message: accepted ? '已採納印人提案並生成正式印人' : '已駁回印人提案'
+    message: accepted ? '已採納舉薦並生成正式印人' : '已駁回舉薦'
   }
 }
 
@@ -1514,8 +1523,12 @@ export { emptyPersonImportPayload }
    ============================================================================ */
 
 /**
- * **可编辑字段面（13 个）** —— 与服务端 `PERSON_EDIT_ALLOWED_KEYS`（除 `person_id`）**同值**；
- * 客户端只按本表挑键转发（**未传的键根本不出现在载荷里** ⇒ 服务端「未传 ＝ 不改」）。
+ * **可编辑字段面（14 个；本单 13 → 14：＋`mature_year`）** —— 与服务端 `PERSON_EDIT_ALLOWED_KEYS`
+ * （除 `person_id`）**同值**；客户端只按本表挑键转发（**未传的键根本不出现在载荷里**
+ * ⇒ 服务端「未传 ＝ 不改」）。
+ * ★ 过渡期（本单）：服务端 `PERSON_EDIT_ALLOWED_KEYS` 的 `mature_year` 由**服务端单**补入；
+ *   在那之前客户端先行 14 键（`scripts/verify-person-update.mjs::J6` 按「服务端键面 ＋ `mature_year`」
+ *   钉过渡期同集，服务端落地后回改逐字同集）。
  */
 export const PERSON_EDITABLE_FIELDS = Object.freeze([
   'name',
@@ -1530,6 +1543,7 @@ export const PERSON_EDITABLE_FIELDS = Object.freeze([
   'native_place',
   'birth_year',
   'death_year',
+  'mature_year',
   'biography'
 ])
 

@@ -527,7 +527,7 @@ async function createBook(payload, identity, context) {
     return deny(
       REASONS.INVALID_VALUE,
       `作者（author_person_id：${authorPersonIdIn}）尚未收入印人庫 ⇒ 拒絕建書；` +
-        '請先提交印人提案並經採納；本次零寫入。'
+        '請先舉薦印人並經採納；本次零寫入。'
     )
   }
   const authorIdOfRow = text(personRow.id) || text(personRow.code)
@@ -1105,7 +1105,7 @@ async function updateBook(payload, identity, context) {
       return deny(
         REASONS.INVALID_VALUE,
         `作者（author_person_id：${authorPersonIdIn}）尚未收入印人庫 ⇒ 拒絕修改；` +
-          '請先提交印人提案並經採納；本次零寫入。'
+          '請先舉薦印人並經採納；本次零寫入。'
       )
     }
     patch.author_person_id = personIdOfRow

@@ -10,16 +10,17 @@
  *      读面与写面**都无 DB 调用**（零读、零写、行原封不动）。
  *   B  **封闭键面**：未知键 ⇒ `INVALID_FIELD`；`card_id` / `created_by` / `_id` /
  *      `name_source` / `proposal_id` ⇒ 拒且**逐字指名**、零写入；缺 `person_id` ⇒ `MISSING_REQUIRED`。
- *   C  **逐字段长度边界**：11 个单值字段「恰上限 ⇒ 写入成功 / 上限 +1 ⇒ 拒且零写入」。
+ *   C  **逐字段长度边界**：12 个单值字段（含本单新增 `mature_year`）「恰上限 ⇒ 写入成功 / 上限 +1 ⇒ 拒且零写入」。
  *   D  **控制字符与尖括号（实测行为）**：换行只在 `biehao_text` / `biography` 放行；
  *      制表符一律放行；`<` / `>` 与其余 C0 控制字符一律拒（数组项不允许多行）。
  *   E  **数组**：去重保序 ＋ 空项剔除；20 项 / 40 字项边界 ok，21 项 / 41 字项拒且零写入。
  *   F  **空串 · `null` ＝ 清除；未传的键一字不改**（二者严格区分）。
  *   G  **`created_at` / `created_by` / 禁写键不变；`updated_at` 推前**（服务端时钟）。
  *   H  **无实质变化** ⇒ `ok:true` ＋ `changed:[]` ＋ `plan:null` ＋ 零写入。
- *   I  **回包形状**：`plan` **零外传**；`row` 只带 13 白名单字段 ＋ `_id` ＋ `updated_at`。
+ *   I  **回包形状**：`plan` **零外传**；`row` 只带 14 白名单字段 ＋ `_id` ＋ `updated_at`。
  *   J  **静态接线**：客户端写面单点恰 1 处（`updatePersonInfo` / `canEditPersonInfo`），
- *      服务端白名单与 `PERSON_EDITABLE_FIELDS` 逐字同集（不立第二套）。
+ *      服务端白名单 ⊇ 客户端 `PERSON_EDITABLE_FIELDS`，差集只允许 `mature_year`
+ *      （服务端先行单已落；前端扩面单落地后差集归空 —— 见 J6）。
  *
  * 纪律：**不打印任何密钥 / 令牌 / 手机号原文**（只给长度与 sha256 摘要前 12 位）；
  * 密钥缺失时本进程**自签一枚离线密钥**（仅内存、从不落盘、从不打印）⇒ 套件恒可离线跑通；
@@ -125,6 +126,8 @@ const BASE = {
   biehao_text: '別號一\n別號二',
   native_place: '安徽黟縣',
   birth_year: '1849',
+  /* **成熟年代（本单）**：服务端已扩键；前端扩面单尚未落地 ⇒ 本行只作**回包白名单**取数基准。 */
+  mature_year: '1850',
   death_year: '1908',
   biography: '小傳原文。',
   created_at: '2026-01-01T00:00:00.000Z',
@@ -200,6 +203,30 @@ function createStore(seedRows) {
 const store = createStore([BASE])
 ops.setOpsDbProvider(store.provider)
 
+/* **成熟年代先写 CARD（本单）**：`updatePerson` 载荷含 `mature_year` 时会先打 CARD 主库 ——
+   本套件**离线**（哨兵 `XIAI_NO_REAL_CARD=1` 已置）⇒ 注入**假 transport ＋ 假密钥读点**，
+   零真网；`CARD_CALLS` 留作「先 CARD、后本地」与失败分支的读数（见 K 段）。 */
+const cardPersonWrite = require(path.join(FUNCTION_DIR, 'lib/cardPersonWrite.js'))
+const CARD_CALLS = []
+cardPersonWrite.setCardSecretProvider(async () => ({
+  key: 'offline-test-key',
+  base_url: 'offline-fake-base',
+  source: 'collection'
+}))
+cardPersonWrite.setCardTransport(async (url, init) => {
+  const body = JSON.parse(init.body)
+  CARD_CALLS.push(body)
+  return {
+    status: 200,
+    json: async () => ({
+      ok: true,
+      person_id: body.payload.person_id,
+      version: 2,
+      changed: Object.keys(body.payload.fields)
+    })
+  }
+})
+
 const nowS = () => Math.floor(Date.now() / 1000)
 const ADMIN_IDENTITY = Object.freeze({
   uid: 'u-offline-admin',
@@ -260,7 +287,8 @@ check('B-unknown', '未知键 ⇒ INVALID_FIELD 且零写入', { reason: 'INVALI
 fresh()
 const B_noId = await call({ name: '改' })
 check('B-no-id', '缺 `person_id` ⇒ MISSING_REQUIRED 且零写入', { reason: 'MISSING_REQUIRED', writes: 0 }, { reason: B_noId.reason, writes: store.stats.writes.length })
-check('B-face', '静态：封闭键面 ＝ 身份键 ＋ 13 可写字段（14）；回包白名单恰 13', { allowed: 14, row: 13 }, { allowed: ops.PERSON_EDIT_ALLOWED_KEYS.length, row: ops.PERSON_EDIT_ROW_KEYS.length })
+check('B-face', '静态：封闭键面 ＝ 身份键 ＋ 14 可写字段（15）；回包白名单恰 14（`mature_year` 本单 13 → 14）', { allowed: 15, row: 14 }, { allowed: ops.PERSON_EDIT_ALLOWED_KEYS.length, row: ops.PERSON_EDIT_ROW_KEYS.length })
+check('B-face-mature', '静态：`mature_year` 同时在单值表 / 封闭键面 / 回包白名单三面', { limit: 20, allowed: true, row: true }, { limit: ops.PERSON_EDIT_STRING_LIMITS.mature_year, allowed: ops.PERSON_EDIT_ALLOWED_KEYS.indexOf('mature_year') !== -1, row: ops.PERSON_EDIT_ROW_KEYS.indexOf('mature_year') !== -1 })
 check('B-forbidden-static', '静态：五个必拒键全部登记在 `PERSON_EDIT_FORBIDDEN_KEYS`', true, FORBIDDEN_SAMPLE.every((key) => ops.PERSON_EDIT_FORBIDDEN_KEYS.indexOf(key) !== -1))
 
 /* ===========================================================================
@@ -420,10 +448,10 @@ fresh()
 const I1 = await call({ person_id: PERSON_ID, name: '改名後' })
 check('I1', '成功回包**无 `plan` 键**（`plan` 由 `index.js` 消费）', false, 'plan' in I1)
 const EXPECTED_ROW_KEYS = [...ops.PERSON_EDIT_ROW_KEYS, '_id', 'updated_at'].sort()
-check('I2', '`row` 键面恰 ＝ 13 白名单字段 ＋ `_id` ＋ `updated_at`', EXPECTED_ROW_KEYS, Object.keys(I1.row || {}).sort())
+check('I2', '`row` 键面恰 ＝ 14 白名单字段 ＋ `_id` ＋ `updated_at`', EXPECTED_ROW_KEYS, Object.keys(I1.row || {}).sort())
 const LEAK_KEYS = ['code', 'card_id', 'created_by', 'created_at', 'source', 'name_source', 'proposal_id', 'id']
 check('I3', '`row` 零内部 / 溯源 / 身份键', [], LEAK_KEYS.filter((key) => key in (I1.row || {})))
-check('I4', '`changed` 只含白名单字段名（⊆ 13 字段面）', true, (I1.changed || []).every((key) => ops.PERSON_EDIT_ROW_KEYS.indexOf(key) !== -1))
+check('I4', '`changed` 只含白名单字段名（⊆ 14 字段面）', true, (I1.changed || []).every((key) => ops.PERSON_EDIT_ROW_KEYS.indexOf(key) !== -1))
 fresh()
 const I5 = await call({ person_id: PERSON_ID, name: '字'.repeat(9999) })
 check('I5', '拒绝回包无 `row` / 无 `plan`（恰 3 键）', { hasRow: false, hasPlan: false, shape: DENIAL_SHAPE }, { hasRow: 'row' in I5, hasPlan: 'plan' in I5, shape: shapeOf(I5) })
@@ -473,7 +501,20 @@ const CLIENT_FIELDS = (() => {
   const end = PERSONS_SRC.indexOf('])', start)
   return (PERSONS_SRC.slice(start, end).match(/'([a-z_]+)'/g) || []).map((x) => x.slice(1, -1))
 })()
-check('J6', '客户端 `PERSON_EDITABLE_FIELDS`（13）与服务端 `PERSON_EDIT_ROW_KEYS` **逐字同集**', { count: 13, same: true }, { count: (CLIENT_FIELDS || []).length, same: canon((CLIENT_FIELDS || []).slice().sort()) === canon(ops.PERSON_EDIT_ROW_KEYS.slice().sort()) })
+/* **J6（成熟年代本单改判）**：服务端先扩键（13 → 14）、**前端扩面单尚未落地**（`src/**` 本单不碰）
+   ⇒ 由「逐字同集」改为**双向封闭**：① 客户端字段**全部**在服务端面内（不许客户端有服务端不认的键）；
+   ② 服务端多出的键**只允许** `mature_year`（登记为待前端落地的差集）。
+   ⇒ 前端落地后差集归空、本条仍绿；服务端若再悄悄多键 ⇒ 本条必红。 */
+check(
+  'J6',
+  '客户端 `PERSON_EDITABLE_FIELDS` ⊆ 服务端 `PERSON_EDIT_ROW_KEYS`，且差集只允许 `mature_year`（前端扩面单待落地）',
+  { clientSubset: true, extraOnlyMature: true, server: 14 },
+  {
+    clientSubset: (CLIENT_FIELDS || []).every((key) => ops.PERSON_EDIT_ROW_KEYS.indexOf(key) !== -1),
+    extraOnlyMature: ops.PERSON_EDIT_ROW_KEYS.filter((key) => (CLIENT_FIELDS || []).indexOf(key) === -1).every((key) => key === 'mature_year'),
+    server: ops.PERSON_EDIT_ROW_KEYS.length
+  }
+)
 check('J7', '服务层越权文案经 `ADMIN_LABEL` 插值（零硬编码身份词）', { adminJs: true, personsJs: true }, { adminJs: ADMIN_SRC.includes('${ADMIN_LABEL}寫入服務暫不可用'), personsJs: PERSONS_SRC.includes('${ADMIN_LABEL}寫入服務暫不可用') })
 check('J8', '详情页入口 `data-action="person-edit"` 恰 1 处 ＋ `useEscToClose` 接线', { action: 1, esc: 1 }, { action: countOf(VIEW_SRC, 'data-action="person-edit"'), esc: countOf(VIEW_SRC, 'useEscToClose(') })
 check('J9', '静态：样式补齐（遮罩 / 框 / 四组 / 错误行 / 就地反馈九类选择器齐备）', true, [

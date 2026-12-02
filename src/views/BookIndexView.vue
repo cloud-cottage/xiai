@@ -784,7 +784,7 @@ watch(
                 data-person-proposal-entry="book-form"
                 @click="openProposal"
               >
-                提交印人提案
+                舉薦印人
               </button>
             </template>
           </div>

@@ -2772,7 +2772,7 @@ export function personReferenceDenial(personId) {
     reason: 'NOT_FOUND',
     message:
       `作者所引用的印人（${id}）在庫中不存在 ⇒ 已拒絕寫入；` +
-      `請改選既有印人，或先提交印人提案、經${ADMIN_LABEL}審覈通過後再選。`
+      `請改選既有印人，或先舉薦印人、經${ADMIN_LABEL}審覈通過後再選。`
   }
 }
 

@@ -1644,7 +1644,7 @@ watch(canSyncReview, (open, wasOpen) => {
          钩子族新增**恰 1 个**取值 `person-proposal-review`（采纳 / 驳回共用，不复用既有字面值）。 -->
     <section v-if="canReviewProposals" class="panel panel--admin">
       <div class="panel__head">
-        <h2>待審印人提案（全部用戶）</h2>
+        <h2>待審舉薦（全部用戶）</h2>
         <span class="muted-hint">共 {{ proposals.length }} 條</span>
       </div>
       <div class="panel__body">
@@ -1700,7 +1700,7 @@ watch(canSyncReview, (open, wasOpen) => {
         <p v-else-if="proposalNotice" class="notice review__notice" data-person-proposal-notice>
           {{ proposalNotice }}
         </p>
-        <p v-else class="muted-hint">當前沒有待審覈的印人提案。</p>
+        <p v-else class="muted-hint">當前沒有待審覈的舉薦。</p>
       </div>
     </section>
 

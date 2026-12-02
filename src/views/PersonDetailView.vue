@@ -33,6 +33,9 @@ import { useEscToClose } from '../utils/useEscToClose.js'
 /* 生年分期（**全倉單點** `utils/periodFromYear.js`：年段表 ＋ `birthPeriodLabel`；
    本頁只取文案，不自拼年段；`person.dynasty` 一行未動）。 */
 import { birthPeriodLabel } from '../utils/periodFromYear.js'
+/* 成熟年代分期（**同一張表、僅換前缀** `maturePeriodLabel`；與生年各自一行 import，
+   兩個前缀函式各取其名、互不混用）。 */
+import { maturePeriodLabel } from '../utils/periodFromYear.js'
 
 const route = useRoute()
 /* 路由替換（`tmp-` 暂存编号解析成功时 `replace` 而非 `push` —— 不留一条坏历史）。 */
@@ -188,6 +191,10 @@ const loading = computed(
 /* 生年分期徽標（**由 `birth_year` 派生**，判定單點 `utils/periodFromYear.js::birthPeriodLabel`）：
    缺值 / 表外 ⇒ 空串 ⇒ 模板 `v-if` 整塊不渲染；**不碰 `person.dynasty`**（待考仍顯待考）。 */
 const birthPeriod = computed(() => birthPeriodLabel(row.value && row.value.birth_year))
+/* 成熟年代徽标（**由 `mature_year` 派生**，判定单点 `utils/periodFromYear.js::maturePeriodLabel`，
+   与生年**同一张年段表、仅换前缀「成于」**）：
+   缺值 / 表外 ⇒ 空串 ⇒ 模板 `v-if` 整塊不渲染；**不碰 `person.dynasty`**。 */
+const maturePeriod = computed(() => maturePeriodLabel(row.value && row.value.mature_year))
 /* 「僅基礎信息」提示：判定**单点**在 `services/personCards.js::isBasicInfoOnlyCard`
    （名录页同一函数）；本页只喂**原始详情行**（10 键全空 ⇒ 只余姓名 / 朝代）。 */
 const basicInfoOnly = computed(() => (row.value ? isBasicInfoOnlyCard(row.value) : false))
@@ -232,7 +239,7 @@ const emptyBody = computed(() => {
 /** 入口渲染門（單點；非管理員 / 遊客 / `tmp-` 暫存編號 ⇒ `false` ⇒ 模板零渲染）。 */
 const canEditPerson = computed(() => persons.canEditPersonInfo(undefined, wantedCode.value))
 
-/** 可編輯字段面（＝服務端封閉鍵面的 13 個可寫字段；轉發真源 `services/persons.js`）。 */
+/** 可編輯字段面（＝服務端封閉鍵面的可寫字段，本單 13 → **14**（＋`mature_year`）；轉發真源 `services/persons.js`）。 */
 const EDIT_FIELDS = persons.PERSON_EDITABLE_FIELDS
 
 const editOpen = ref(false)
@@ -267,6 +274,7 @@ function prefillEditForm() {
     next.native_place = textOf(item.native_place)
     next.birth_year = textOf(item.birth_year)
     next.death_year = textOf(item.death_year)
+    next.mature_year = textOf(item.mature_year)
     next.biography = textOf(item.biography)
   }
   EDIT_FIELDS.forEach((key) => {
@@ -300,9 +308,32 @@ function pickEditableRow(serverRow) {
   return out
 }
 
+/**
+ * 成熟年代**前端整数校验**（保存前调用；本单）：留空 ⇒ 通过（留空 ＝ 清除该栏）；
+ * 非整数 / 非四位左右范围（`1000–9999`）⇒ 返回就地错误文案，`saveEdit` 据此**不发任何请求**。
+ * 与 `utils/periodFromYear.js` 的显示口径分工：这里只挡**格式**；显示面（表内 / 表外）由
+ * `maturePeriodLabel` 的 `v-if` 门唯一裁定。
+ * @param {*} value 表单原值（字符串）
+ * @returns {string} 错误文案（可空 ⇒ 通过）
+ */
+function matureYearInputError(value) {
+  const text = value === null || value === undefined ? '' : String(value).trim()
+  if (text === '') return ''
+  const year = /^\d+$/.test(text) ? Number(text) : NaN
+  return Number.isInteger(year) && year >= 1000 && year <= 9999
+    ? ''
+    : '成熟年代格式不正確：須為 1000–9999 的年份整數（如 1850）；本次未儲存。'
+}
+
 async function saveEdit() {
   if (editBusy.value) return
   editError.value = ''
+  /* **保存前前端整数校验（本单）**：非整数 / 非四位左右范围 ⇒ 就地错误提示、**零请求**。 */
+  const matureError = matureYearInputError(editForm.mature_year)
+  if (matureError) {
+    editError.value = matureError
+    return
+  }
   /* **只送改動過的欄**（未改動 ⇒ 鍵不入載荷 ⇒ 服務端「未傳 ＝ 不改」）。
      **數組欄（`courtesy_alt_names` / `zhaihao_alts`）一律送「多行文本字串」**（textarea 原文，
      逐字比對基線也按字串比）——**拆成陣列由服務層單點收口**（`persons.js::updatePersonInfo`
@@ -364,6 +395,13 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
           <div v-if="birthPeriod" class="person__fact">
             <dt>生年</dt>
             <dd><span class="person__birth-dynasty" data-person-birth-dynasty>{{ birthPeriod }}</span></dd>
+          </div>
+          <!-- 成熟年代（**由 `mature_year` 派生**，文案單點 `utils/periodFromYear.js::maturePeriodLabel`，
+               與生年同一張年段表、僅換前綴）：缺值 / 表外 ⇒ `v-if` 恆假 ⇒ **整塊不渲染**；
+               徽標樣式**複用** `.person__birth-dynasty` 那一段（選擇器清單共用，不拷第二份 CSS）。 -->
+          <div v-if="maturePeriod" class="person__fact">
+            <dt>成熟年代</dt>
+            <dd><span class="person__mature-period" data-person-mature-period>{{ maturePeriod }}</span></dd>
           </div>
           <div v-if="person.cbdbId" class="person__fact">
             <dt>CBDB 編號</dt>
@@ -537,6 +575,18 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
               <label for="pe-death-year">卒年</label>
               <input id="pe-death-year" v-model="editForm.death_year" type="text" data-person-edit-field="death_year" />
             </div>
+            <div class="field">
+              <label for="pe-mature-year">成熟年代</label>
+              <input
+                id="pe-mature-year"
+                v-model="editForm.mature_year"
+                type="text"
+                inputmode="numeric"
+                placeholder="如 1850"
+                data-person-edit-field="mature_year"
+              />
+              <p class="field__hint">留空 ＝ 清除；須為 1000–9999 的年份整數（如 1850）。</p>
+            </div>
           </fieldset>
 
           <fieldset class="person-edit-group" :disabled="editBusy">
@@ -676,7 +726,9 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   color: var(--c-text-muted);
 }
 
-/* 生年分期徽標（淡色小底：圓角 ＋ 弱化前景；**色值 / 字號全走既有 token，零新色值**）。 */
+/* 生年 / 成熟年代分期徽標（淡色小底：圓角 ＋ 弱化前景；**色值 / 字號全走既有 token，零新色值**）。
+   两个类**共用同一段声明**（选择器清单，`.person__mature-period` 不另立第二份 CSS）。 */
+.person__mature-period,
 .person__birth-dynasty {
   display: inline-block;
   padding: 1px var(--s-2);

@@ -71,6 +71,8 @@ const ATTRIBUTE_KEYS = Object.freeze([
   'zhaihao',
   'dynasty',
   'cbdb_id',
+  /* **成熟年代（本单）**：CARD 索引行带则投影、不带 ⇒ 空串（读面不裁键，字段进库才不白搭）。 */
+  'mature_year',
   'biehao_text',
   'zhaihao_alts'
 ])
@@ -464,6 +466,8 @@ function normalizePersonDetail(person, fallbackId) {
     biography_chs: textOf(src.biography_chs),
     birth_year: src.birth_year === 0 || src.birth_year ? src.birth_year : null,
     death_year: src.death_year === 0 || src.death_year ? src.death_year : null,
+    /* 成熟年代（本单）：与生卒同形（保原类型、缺值 ⇒ `null`）——不收则视图派生不出「成于…」。 */
+    mature_year: src.mature_year === 0 || src.mature_year ? src.mature_year : null,
     cbdb_id: textOf(src.cbdb_id),
     tags: textsOf(src.tags)
   }
@@ -494,6 +498,7 @@ function localPersonDetailOf(row, fallbackId) {
       biography_chs: row && row.biography_chs,
       birth_year: row && row.birth_year,
       death_year: row && row.death_year,
+      mature_year: row && row.mature_year,
       tags: row && row.tags
     },
     fallbackId

@@ -409,6 +409,10 @@ function personCardInputOf(row, code, cardId) {
     art_names: Array.isArray(src.art_names) ? src.art_names : [],
     alias_names: Array.isArray(src.alias_names) ? src.alias_names : [],
     birth_year: src.birth_year === undefined ? null : src.birth_year,
+    /* **成熟年代（本單）**：只放**整數或 `null`**。提案行的值已在 `submitPersonProposal`
+       的值域门归一（整数或空）；導入 / 修復路徑的行**沒有**該鍵 ⇒ `null`。此处再过一道
+       **防御性归一**：任何非整數一律落 `null`（宁可不送，也不把脏值推给 CARD 主库）。 */
+    mature_year: Number.isInteger(src.mature_year) ? src.mature_year : null,
     death_year: src.death_year === undefined ? null : src.death_year,
     dynasty: '',
     cbdb_id: text(src.cbdb_id),
@@ -516,7 +520,9 @@ const ENDORSE_ALLOWED_KEYS = Object.freeze(['faceId', 'sealId', 'stampId', 'fiel
 /** 印人提案载荷允许键（**封闭键面**；身份类键一律拒 —— 提交人由服务端派生）。
  *  **批 2（v1.54｜§3.54.13 / §4.1.16）**：`native_place` / `biography` / `source` / `source_id`
  *  （四扩字段）＋ `native_place_chs` / `biography_chs`（两繁简副字段）—— 12 键扩为 **18 键**，
- *  与 `src/services/persons.js::submitPersonProposal` 的载荷键面**逐字同集**。 */
+ *  与 `src/services/persons.js::submitPersonProposal` 的载荷键面**逐字同集**。
+ *  **成熟年代（本单）**：加 `mature_year` —— **18 → 19 键**（普通用户亦可填，走提案通道；
+ *  值域**整数或空**，见 `submitPersonProposal` 的归一门；采纳时经 `personCardInputOf` 送 CARD）。 */
 const PERSON_PROPOSAL_ALLOWED_KEYS = Object.freeze([
   'batch_id',
   'target_person_id',
@@ -526,6 +532,7 @@ const PERSON_PROPOSAL_ALLOWED_KEYS = Object.freeze([
   'art_names',
   'alias_names',
   'birth_year',
+  'mature_year',
   'death_year',
   'cbdb_id',
   'card_id',
@@ -4601,7 +4608,7 @@ const OPS = Object.freeze({
         return deny(
           REASONS.INVALID_VALUE,
           `該印面「作者」引用的印人（${value || '（空）'}）在庫中不存在 ⇒ 拒絕提交；` +
-            '請先提交印人提案、經管理員審覈通過後再選；本次零寫入。'
+            '請先舉薦印人、經管理員審覈通過後再選；本次零寫入。'
         )
       }
     }
@@ -5039,11 +5046,32 @@ const OPS = Object.freeze({
     }
     const birth = toInt(payload.birth_year)
     const death = toInt(payload.death_year)
+    /* **成熟年代（本單）**：值域**整數或空** —— 缺鍵 / `null` / 空串（含純空白）⇒ `null`（＝未填）；
+       其余情形必须**恰為整數**（數字型，或十進制整數串）⇒ 小數 / 非數字 / 佈林 / 物件一律
+       `INVALID_VALUE` **拒收**（**不四捨五入、不靜默丟鍵、不靜默夾取** —— 与 `birth_year` 的
+       `toInt` 寬松路不同：本鍵是本單新鍵，按本單口徑嚴判）。零寫入。 */
+    let mature = null
+    if (Object.prototype.hasOwnProperty.call(payload, 'mature_year')) {
+      const rawMature = payload.mature_year
+      const trimmed = typeof rawMature === 'string' ? rawMature.trim() : rawMature
+      if (trimmed !== '' && trimmed !== null && trimmed !== undefined) {
+        const isInteger =
+          (typeof trimmed === 'number' || (typeof trimmed === 'string' && /^[+-]?\d+$/.test(trimmed))) &&
+          Number.isInteger(Number(trimmed))
+        if (!isInteger) {
+          return deny(
+            REASONS.INVALID_VALUE,
+            '成熟年代（mature_year）必須是整數年份或留空（不接受小數 / 非數字）⇒ 拒絕提交；本次零寫入。'
+          )
+        }
+        mature = Number(trimmed)
+      }
+    }
     const cbdb = text(payload.cbdb_id)
     const dedupe = [target, `${family}${given}`, birth === null ? '' : String(birth), death === null ? '' : String(death), cbdb].join('|')
     const duplicates = await readRows(COLLECTIONS.personProposals, { dedupe_key: dedupe })
     if (duplicates.some((row) => text(row && row.status) !== CORRECTION_STATUS.REJECTED)) {
-      return deny(REASONS.DUPLICATE_VALUE, '同一印人（姓名 ＋ 生卒 ＋ cbdb_id）已有待審提案 ⇒ 只允許一人提交；本次零寫入。')
+      return deny(REASONS.DUPLICATE_VALUE, '同一印人（姓名 ＋ 生卒 ＋ cbdb_id）已有待審舉薦 ⇒ 只允許一人提交；本次零寫入。')
     }
     const at = new Date().toISOString()
     const row = {
@@ -5058,6 +5086,9 @@ const OPS = Object.freeze({
       alias_names: alias,
       birth_year: birth,
       death_year: death,
+      /* **成熟年代（本單）**：整數或 `null`（提交门已归一）；采纳时由 `personCardInputOf`
+         送 CARD 主库（本地提案行是**工作流行**，正式行只落 KEEP 指针键）。 */
+      mature_year: mature,
       cbdb_id: cbdb,
       card_id: text(payload.card_id),
       /* **批 2（v1.54｜§3.54.13 / §4.1.16）**：四扩字段（繁体为正）＋ 两繁简副字段 ——
@@ -9159,10 +9190,10 @@ const ADMIN_OPS = Object.freeze({
     }
     const proposalId = text(payload.proposal_id)
     if (!proposalId) {
-      return deny(REASONS.MISSING_REQUIRED, '缺少印人提案單號（proposal_id）⇒ 拒絕審覈；本次零寫入。')
+      return deny(REASONS.MISSING_REQUIRED, '缺少印人舉薦單號（proposal_id）⇒ 拒絕審覈；本次零寫入。')
     }
     if (proposalId.length > MAX_ID_LENGTH) {
-      return deny(REASONS.INVALID_VALUE, `印人提案單號超出上限（${MAX_ID_LENGTH} 字）⇒ 拒絕審覈；本次零寫入。`)
+      return deny(REASONS.INVALID_VALUE, `印人舉薦單號超出上限（${MAX_ID_LENGTH} 字）⇒ 拒絕審覈；本次零寫入。`)
     }
     const rawDecision = text(payload.decision)
     const decision = LEGACY_DECISION[rawDecision] || rawDecision
@@ -9182,13 +9213,13 @@ const ADMIN_OPS = Object.freeze({
     }
     const found = await readPersonProposalRow(proposalId)
     if (!found) {
-      return deny(REASONS.NOT_FOUND, `未找到該印人提案（proposal_id）：${proposalId}；本次零寫入。`)
+      return deny(REASONS.NOT_FOUND, `未找到該舉薦（proposal_id）：${proposalId}；本次零寫入。`)
     }
     const row = found.row
     if (text(row.status) !== PERSON_PROPOSAL_STATUS.PENDING) {
       return deny(
         REASONS.INVALID_VALUE,
-        `該印人提案已審覈（當前狀態：${text(row.status) || '（空）'}）⇒ 不可重複處理（終態不回退）；本次零寫入。`
+        `該舉薦已審覈（當前狀態：${text(row.status) || '（空）'}）⇒ 不可重複處理（終態不回退）；本次零寫入。`
       )
     }
     const accepted = decision === PERSON_PROPOSAL_STATUS.ACCEPTED

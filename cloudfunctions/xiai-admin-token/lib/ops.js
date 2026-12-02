@@ -24,6 +24,10 @@ const { REASONS, deny, normalizePhone, isDocNotExistError } = require('./config.
    `xiai-user-token/lib/codeId.js` **三副本逐字节相同**（`cmp` 自证；R-7 要求 admin 侧也落一份）。
    本文件只 `require` 它（纯函数、零 SDK、零存储）。 */
 const codeId = require('./codeId.js')
+/* **成熟年代（本單）**：管理员编辑面的 **CARD 主库写客户端**（精简单写件：只写 `mature_year` 一个键）。
+   密钥 / 基址取法**照 `xiai-user-token/lib/cardApi.js` 同一条链**（env → 集合 `xiai_server_secrets#card_api`），
+   读点由本文件注入（**不新造第二套密钥读取方式**）；本文件自身零集合句柄、零域名字面。 */
+const cardPersonWrite = require('./cardPersonWrite.js')
 /* **V6-a**：调用者平台会话身份判权（additive）；标记 / 可用判据单点自 `sessionAuthority.js`。 */
 const { IDENTITY_SOURCES, isSessionIdentity, identitySourceOf, identityUsable, setAuthApiChannelProvider } = require('./sessionAuthority.js')
 
@@ -78,7 +82,12 @@ const COLLECTIONS = Object.freeze({
   sealImports: 'xiai_seal_imports',
   seals: 'xiai_seals',
   faces: 'xiai_faces',
-  images: 'xiai_images'
+  images: 'xiai_images',
+  /* **CARD 主庫憑證（成熟年代本單）**：`xiai_server_secrets`（`xiai_` 前綴；**服務端專屬私有**）
+     —— 与 `xiai-user-token/lib/ops.js::COLLECTIONS.serverSecrets` **同名同值**（同一集合，
+     两个云函数各按自己的集合表读同一份凭据）。本文件只**讀**其中 `card_api` 文檔的
+     `key` / `base_url` 兩字段；**零寫入口**、**不進**任何客户端云读面。 */
+  serverSecrets: 'xiai_server_secrets'
 })
 
 /** 勘误三态（与 `src/services/corrections.js::CORRECTION_STATUS` **逐字同值**）。 */
@@ -120,7 +129,7 @@ const PERSON_IMPORT_REVIEW_ALLOWED_KEYS = Object.freeze(['batch_id', 'import_id'
    **印人信息補充 / 編輯（本單）**：管理员直写 `xiai_persons` 的**封闭键面** ＋ **值域门**
    ----------------------------------------------------------------------------
    硬口径（逐条）：
-     ① 载荷 **恰一身份键** `person_id` ＋ 13 个可写字段（下两表的并集）；**封闭** ——
+     ① 载荷 **恰一身份键** `person_id` ＋ 14 个可写字段（下两表的并集）；**封闭** ——
         任何不在键面内的键（含固定属性 / 溯源 / 身份类键）⇒ `INVALID_FIELD` ＋ 零写入，
         文案**逐字指名**每一个越界键（不静默丢键）。
      ② 值域门**全部在写之前**：单值字段 trim 后逐字段长度上限；数组字段项数上限 ＋
@@ -134,7 +143,10 @@ const PERSON_IMPORT_REVIEW_ALLOWED_KEYS = Object.freeze(['batch_id', 'import_id'
 /** `updatePerson` 载荷的**唯一身份键**（恰一；缺 / 空 ⇒ `MISSING_REQUIRED`）。 */
 const PERSON_EDIT_ID_KEY = 'person_id'
 
-/** 可写**单值**字段 → 长度上限（trim 后逐字段判定）。 */
+/** 可写**单值**字段 → 长度上限（trim 后逐字段判定）。
+ *  **成熟年代（本單）**：加 `mature_year: 20` —— 与 `birth_year` / `death_year` 同一条
+ *  **字符串值域路径**（长度 / 尖括号 / 控制字符；本表**不设**整数型门，口径与既有年份字段逐字一致）。
+ *  ⇒ `PERSON_EDIT_ALLOWED_KEYS` 与 `PERSON_EDIT_ROW_KEYS` 由本表派生，**自动 13 → 14**。 */
 const PERSON_EDIT_STRING_LIMITS = Object.freeze({
   name: 40,
   name_cht: 40,
@@ -146,6 +158,7 @@ const PERSON_EDIT_STRING_LIMITS = Object.freeze({
   biehao_text: 1000,
   biography: 5000,
   birth_year: 20,
+  mature_year: 20,
   death_year: 20
 })
 
@@ -161,14 +174,14 @@ const PERSON_EDIT_ARRAY_ITEM_LIMIT = 40
 /** 允许换行 / 回车的字段（**仅此两个**；其余单值字段一律单行）。 */
 const PERSON_EDIT_MULTILINE_KEYS = Object.freeze(['biehao_text', 'biography'])
 
-/** `updatePerson` 的**封闭键面**（身份键 ＋ 13 个可写字段）。 */
+/** `updatePerson` 的**封闭键面**（身份键 ＋ 14 个可写字段；`mature_year` 本單 13 → 14）。 */
 const PERSON_EDIT_ALLOWED_KEYS = Object.freeze([
   PERSON_EDIT_ID_KEY,
   ...Object.keys(PERSON_EDIT_STRING_LIMITS),
   ...Object.keys(PERSON_EDIT_ARRAY_LIMITS)
 ])
 
-/** 回包 `row` 的**白名单字段面**（＝13 个可写字段；**零内部 / 溯源 / 身份键**）。 */
+/** 回包 `row` 的**白名单字段面**（＝14 个可写字段；**零内部 / 溯源 / 身份键**）。 */
 const PERSON_EDIT_ROW_KEYS = Object.freeze([
   ...Object.keys(PERSON_EDIT_STRING_LIMITS),
   ...Object.keys(PERSON_EDIT_ARRAY_LIMITS)
@@ -522,6 +535,39 @@ function updatedCountOf(result) {
   return null
 }
 
+/**
+ * **CARD 憑據讀點（注入給 `lib/cardPersonWrite.js`；成熟年代本單）** —— 取法**与
+ * `xiai-user-token/lib/ops.js` 的同名读点逐字同链**（**不新造第二套**）：
+ *   ① `process.env.CARD_API_KEY` / `CARD_API_URL`（由 `cardPersonWrite` 自己先讀，這裡只管 ②）；
+ *   ② 集合 `xiai_server_secrets` 文檔 `card_api` 的 `key` / `base_url` 兩字段。
+ * **讀不到 ⇒ 空串 ⇒ `CONFIG_MISSING` ⇒ 整单拒（零本地写）**（fail-closed：**绝不静默降级成
+ * 「只写 xiai 本地」**）。本读点**不回吐、不打印**密钥。
+ * ⇒ 本文件是 admin 侧**唯一**持有集合句柄的地方，`cardPersonWrite` 因此零集合句柄字面。 */
+cardPersonWrite.setCardSecretProvider(async () => {
+  const reply = await resolveDb().collection(COLLECTIONS.serverSecrets).doc('card_api').get()
+  const rows = rowsOf(reply)
+  const row = rows.length > 0 && rows[0] && typeof rows[0] === 'object' ? rows[0] : {}
+  return { key: text(row.key), base_url: text(row.base_url), source: 'collection' }
+})
+
+/**
+ * **CARD 主库写失败 ⇒ 整单拒（零本地写入）**（成熟年代本單；`updatePerson` 的⑤-b 分支专用）。
+ *
+ * `reason` 沿用本函数**既有冻结表**（`lib/config.js::REASONS` 恰 5 值，**零新增字面值**）取
+ * `STORAGE_UNAVAILABLE` —— CARD 是印人字段的**权威主库**，其不可写即「权威存储不可用」；
+ * **绝不**伪装 `FORBIDDEN`。文案繁體、如實、只回**结构化诊断码**（`CONFIG_MISSING` /
+ * `UPSTREAM_ERROR` / `INVALID_ARG` / `NOT_FOUND` …），**不回吐密钥、不回吐请求体**。
+ * @param {{ok:false, code?:string}} cardResult `lib/cardPersonWrite.js` 的失败回包
+ * @returns {{ok:false, reason:string, message:string}}
+ */
+function cardEditCardDenial(cardResult) {
+  const code = text(cardResult && cardResult.code) || 'UPSTREAM_ERROR'
+  return deny(
+    REASONS.STORAGE_UNAVAILABLE,
+    `印人主庫（CARD）寫入失敗，本次整單拒絕、零本地寫入；請稍後重試。（診斷：${code}）`
+  )
+}
+
 /* ---------------------------------------------------------------------------
    读私有行（**只读、非写**）——审核判定的依据
    --------------------------------------------------------------------------- */
@@ -691,7 +737,7 @@ function personEditValueOf(row, key) {
 }
 
 /**
- * **回包 `row` 投影**（**封闭键面**：13 个白名单字段 ＋ `_id` ＋ `updated_at`）。
+ * **回包 `row` 投影**（**封闭键面**：14 个白名单字段 ＋ `_id` ＋ `updated_at`）。
  * 任何内部 / 溯源 / 身份键（`code` / `card_id` / `created_by` / `source` …）**一律不外传**。
  */
 function projectPersonEditRow(row) {
@@ -1080,10 +1126,10 @@ const OPS = Object.freeze({
     }
     const proposalId = text(payload.proposal_id)
     if (!proposalId) {
-      return deny(REASONS.MISSING_REQUIRED, '缺少印人提案單號（proposal_id）⇒ 拒絕審覈；本次零寫入。')
+      return deny(REASONS.MISSING_REQUIRED, '缺少印人舉薦單號（proposal_id）⇒ 拒絕審覈；本次零寫入。')
     }
     if (proposalId.length > MAX_ID_LENGTH) {
-      return deny(REASONS.INVALID_VALUE, `印人提案單號超出上限（${MAX_ID_LENGTH} 字）⇒ 拒絕審覈；本次零寫入。`)
+      return deny(REASONS.INVALID_VALUE, `印人舉薦單號超出上限（${MAX_ID_LENGTH} 字）⇒ 拒絕審覈；本次零寫入。`)
     }
     const rawDecision = text(payload.decision)
     const decision = LEGACY_DECISION[rawDecision] || rawDecision
@@ -1106,13 +1152,13 @@ const OPS = Object.freeze({
     }
     const found = await readPersonProposalRow(proposalId)
     if (!found) {
-      return deny(REASONS.NOT_FOUND, `未找到該印人提案（proposal_id）：${proposalId}；本次零寫入。`)
+      return deny(REASONS.NOT_FOUND, `未找到該舉薦（proposal_id）：${proposalId}；本次零寫入。`)
     }
     const row = found.row
     if (text(row.status) !== PERSON_PROPOSAL_STATUS.PENDING) {
       return deny(
         REASONS.INVALID_VALUE,
-        `該印人提案已審覈（當前狀態：${text(row.status) || '（空）'}）⇒ 不可重複處理（終態不回退）；本次零寫入。`
+        `該舉薦已審覈（當前狀態：${text(row.status) || '（空）'}）⇒ 不可重複處理（終態不回退）；本次零寫入。`
       )
     }
     const accepted = decision === PERSON_PROPOSAL_STATUS.ACCEPTED
@@ -1334,12 +1380,13 @@ const OPS = Object.freeze({
   /**
    * **補充 / 編輯印人信息（管理员直写 `xiai_persons`；本單）**。
    * 判定顺序（**全部在写之前**，任一不过 ⇒ 结构化拒绝 ＋ 零写入）：
-   *   ① 载荷形态 ＋ **封闭键面**（恰一身份键 `person_id` ＋ 13 个可写字段；
+   *   ① 载荷形态 ＋ **封闭键面**（恰一身份键 `person_id` ＋ 14 个可写字段；
    *      键面外的键 —— 含固定属性 / 溯源 / 身份类键 —— ⇒ `INVALID_FIELD`，文案**逐字指名**）
    *   → ② **值域门**（逐字段长度上限 / 数组形态 ＋ 项数 ＋ 去重保序去空 / 尖括号 / 控制字符；
    *      **空串 · 空数组 ＝ 清除，未传 ＝ 不改**）
    *   → ③ 服务端身份（`identityUsable`；载荷里的身份键已在①被拒）
-   *   → ④ 读行（只读）→ ⑤ 存在性门 → ⑥ 实质变化判定 → ⑦ 产出落盘计划（落库在 `persist()`）。
+   *   → ④ 读行（只读）→ ⑤ 存在性门 → ⑥ 实质变化判定 → **载荷含 `mature_year` ⇒ 先写 CARD
+   *      （`lib/cardPersonWrite.js`；失败 ⇒ 整单拒、零本地写）** → ⑦ 产出落盘计划（落库在 `persist()`）。
    * **`created_at` / `created_by` 一字不动**；`updated_at` 取**服务端时钟**；
    * **无实质变化 ⇒ `ok:true` ＋ `changed:[]` ＋ 无落盘计划**（不谎报写入）。
    * 回包 `row` **只带白名单字段 ＋ `_id` ＋ `updated_at`**（`plan` 由 `index.js` 消费、**恒不外传**）。
@@ -1476,6 +1523,18 @@ const OPS = Object.freeze({
       return (current === null ? '' : current) !== (next === null ? '' : next)
     })
     const at = new Date(Math.floor(Number(nowSeconds)) * 1000).toISOString()
+
+    /* ⑤-b **成熟年代先寫 CARD（本單硬口徑；顺序硬定）**：**载荷含 `mature_year`** ⇒ **先**写 CARD 主库
+       （`lib/cardPersonWrite.js::cardUpdateMatureYear`，`source='xiai-admin-edit'`），**成功之后**才允许
+       产出本地落盘计划（⑦）；**CARD 失败（网络 / 非 ok / 未配置 / 該人不在 CARD）⇒ 整单拒**
+       （结构化拒绝 ＋ **零本地写入**，`plan` 恒不返回）—— **不得本地写完再补 CARD**（那会让详情页
+       读 CARD 永远看不到该值，形成「xiai 有、CARD 无」的双主库漂移）。
+       **既有的 13 个字段一律不走本件**：载荷不含 `mature_year` ⇒ 本分支零执行，其判定与写入
+       行为与本单改动前**逐字不变**。 */
+    if (Object.prototype.hasOwnProperty.call(payload, 'mature_year')) {
+      const cardWrite = await cardPersonWrite.cardUpdateMatureYear(text(row.card_id), patch.mature_year)
+      if (!cardWrite.ok) return cardEditCardDenial(cardWrite)
+    }
 
     /* ⑥-a **无实质变化** ⇒ `ok:true` ＋ `changed:[]` ＋ **无落盘计划**（零写入、不推 `updated_at`）。 */
     if (changed.length === 0) {

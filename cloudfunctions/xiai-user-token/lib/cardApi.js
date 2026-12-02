@@ -72,6 +72,10 @@ const CARD_WRITABLE_FIELDS = Object.freeze([
   'zhaihao_alts',
   'dynasty',
   'birth_year',
+  /* **成熟年代（本單）**：年份数字（如 `1850`）—— 紧貼 `birth_year`，与 card 侧
+     `card-api/lib/ops.js::WRITABLE_FIELDS` 的同名键**逐字同值**（越界 ⇒ `INVALID_FIELD`）。
+     **不收 ⇒ `cardFieldsOf` 投影出的键在 `cardUpdateFields` 里被裁掉，投影即白搭。** */
+  'mature_year',
   'death_year',
   'native_place',
   'biography',
@@ -286,7 +290,7 @@ async function request(op, payload) {
  *   · `courtesy_name`      ⇐ `courtesy_names[0]`；`courtesy_alt_names` ⇐ 其余
  *   · `art_name`           ⇐ `art_names[0]`
  *   · `biehao_text`        ⇐ 其余 `art_names` ＋ `alias_names`（换行分隔；CARD 的既有形态）
- *   · `dynasty` / `birth_year` / `death_year` / `native_place` / `biography` ⇐ 同名字段
+ *   · `dynasty` / `birth_year` / `mature_year` / `death_year` / `native_place` / `biography` ⇐ 同名字段
  *     （`native_place` / `biography` 为空时回落到简体的 `*_chs` 副本）
  *   ⇒ **空值一律不进字段面**（`''` / `null` / `[]` / 0 年），CARD 既有内容不被冲空。
  * @param {object} person xiai 印人行（`xiai_persons` 行形态）
@@ -313,6 +317,10 @@ function cardFieldsOf(person) {
   if (dynasty) fields.dynasty = dynasty
   const birthYear = yearOf(row.birth_year)
   if (birthYear !== null) fields.birth_year = birthYear
+  /* **成熟年代（本單）**：与 `birth_year` 同一把尺（`yearOf`：正整数才送；`''` / `null` / 非整数
+     ⇒ 不进字段面 ⇒ **不覆盖 CARD 既有值**）。提案行的值已在提交门归一成整数或 `null`。 */
+  const matureYear = yearOf(row.mature_year)
+  if (matureYear !== null) fields.mature_year = matureYear
   const deathYear = yearOf(row.death_year)
   if (deathYear !== null) fields.death_year = deathYear
   const nativePlace = text(row.native_place) || text(row.native_place_chs)

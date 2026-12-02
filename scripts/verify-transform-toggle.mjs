@@ -11,7 +11,7 @@
  *      注释里写的 `<TextTransformToggle` / `data-transform-toggle` 不算实码。
  *
  *   A  **落点数量（AC-772）**：`PersonProposalDialog.vue` 去注释后 `type="text"` 数 ≡
- *      `<TextTransformToggle` 数（现 13 / 13）；逐 `<div class="field__row">` 行核「一行恰一框一图标」，
+ *      `<TextTransformToggle` 数（现 14 / 14；本单新增「成熟年代」框 ⇒ 13 → 14）；逐 `<div class="field__row">` 行核「一行恰一框一图标」，
  *      且**同行两件的 `v-model` 指向同一字段**（防「一图标管多框」「图标挂错框」）；本表单
  *      `TextTransformButtons` ≡ 0（旧三按钮版在本表单归零）。
  *   B  **另三处未被改（AC-777）**：`UploadSealDialog` / `AddSealFaceDialog` / `SealFolderPicker`
@@ -269,9 +269,9 @@ function analyzeDialog(cleanSource) {
 
 /* 同一把尺子：A 段（产品件）与 G3（变异副本）**共用**这两个判据函数 ——
    保证「变异后必红」判的是同一条判据，而不是另写一份期望值。 */
-const a3Holds = (info) => info.textInputs === 13 && info.toggles === 13
+const a3Holds = (info) => info.textInputs === 14 && info.toggles === 14
 const a5Holds = (info) =>
-  info.rows.length === 13 && info.rows.every((r) => r.inputs === 1 && r.toggles === 1)
+  info.rows.length === 14 && info.rows.every((r) => r.inputs === 1 && r.toggles === 1)
 
 /**
  * **D12 判据（方向属性随值翻转；同一把尺子）**：产品件与 G4（「记忆上一方向」变异副本）**共用**本函数。
@@ -611,20 +611,20 @@ const toggleClean = stripSfc(toggleSource)
 const dialogClean = stripSfc(dialogSource)
 const dialogInfo = analyzeDialog(dialogClean)
 
-section('A', '落点数量（AC-772）：提案表单 13 框 ↔ 13 图标（1 : 1）、逐行同字段、旧三钮归零')
-check('A1', '去注释后 `type="text"` 实例数 ＝ 13（本表单 13 个自由文字框）', 13, dialogInfo.textInputs)
-check('A2', '去注释后 `<TextTransformToggle` 实例数 ＝ 13（每框恰一图标）', 13, dialogInfo.toggles)
+section('A', '落点数量（AC-772）：提案表单 14 框 ↔ 14 图标（1 : 1）、逐行同字段、旧三钮归零')
+check('A1', '去注释后 `type="text"` 实例数 ＝ 14（本表单 14 个自由文字框）', 14, dialogInfo.textInputs)
+check('A2', '去注释后 `<TextTransformToggle` 实例数 ＝ 14（每框恰一图标）', 14, dialogInfo.toggles)
 check(
   'A3',
   '**1 : 1**：文本框实例数 ≡ 图标实例数（同一求值内两侧同数 ⇒ 无「一框两图标」「一图标管多框」）',
-  { a3Holds: true, textInputs: 13, toggles: 13 },
+  { a3Holds: true, textInputs: 14, toggles: 14 },
   { a3Holds: a3Holds(dialogInfo), textInputs: dialogInfo.textInputs, toggles: dialogInfo.toggles }
 )
 check('A4', '本表单内 `TextTransformButtons` ≡ 0（旧三文字按钮版在本表单归零，不留变相补回）', 0, dialogInfo.oldButtons)
 check(
   'A5',
-  '逐 `<div class="field__row">` 行：恰 13 行，每行**恰 1 个框 ＋ 恰 1 个图标**（不得一图标管多框 / 多图标管一框）',
-  { a5Holds: true, rows: 13, badRows: 0 },
+  '逐 `<div class="field__row">` 行：恰 14 行，每行**恰 1 个框 ＋ 恰 1 个图标**（不得一图标管多框 / 多图标管一框）',
+  { a5Holds: true, rows: 14, badRows: 0 },
   {
     a5Holds: a5Holds(dialogInfo),
     rows: dialogInfo.rows.length,
@@ -633,7 +633,7 @@ check(
 )
 check(
   'A6',
-  '逐行**同字段**：该行图标与输入框的 `v-model` 目标逐一相同（防「图标挂到别的框」——13 行全配对）',
+  '逐行**同字段**：该行图标与输入框的 `v-model` 目标逐一相同（防「图标挂到别的框」——14 行全配对）',
   [],
   dialogInfo.unpaired
 )
@@ -986,13 +986,13 @@ const mutDialog = dialogSource.replace(/(<TextTransformToggle\b[^>]*\/>)/g, (ful
   const isTarget = labels.some((label) => full.includes(`field-label="${label}"`))
   return isTarget ? '<!-- qa mutation: 拆掉 -->' : full
 })
-check('G3a', '负对照前提：③「拆掉 3 个字段的图标」变异确实打上了（`<TextTransformToggle` 由 13 降为 10）', { toggles: 10 }, { toggles: countOf(stripSfc(mutDialog), /<TextTransformToggle\b/g) })
+check('G3a', '负对照前提：③「拆掉 3 个字段的图标」变异确实打上了（`<TextTransformToggle` 由 14 降为 11）', { toggles: 11 }, { toggles: countOf(stripSfc(mutDialog), /<TextTransformToggle\b/g) })
 {
   const info = analyzeDialog(stripSfc(mutDialog))
   check(
     'G3b',
-    '负对照（**变异后 A3 判据红**）：拆掉 3 个图标 ⇒ 框 13 ≠ 图标 10（1 : 1 破坏，判据由 true 翻 false）',
-    { a3Holds: false, textInputs: 13, toggles: 10 },
+    '负对照（**变异后 A3 判据红**）：拆掉 3 个图标 ⇒ 框 14 ≠ 图标 11（1 : 1 破坏，判据由 true 翻 false）',
+    { a3Holds: false, textInputs: 14, toggles: 11 },
     { a3Holds: a3Holds(info), textInputs: info.textInputs, toggles: info.toggles }
   )
   check(

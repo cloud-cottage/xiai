@@ -576,7 +576,7 @@ const FIELD_VALUE_DOMAINS = {
     accepts: (text) => personExistsById(text),
     denyMessage: (label, text) =>
       `${label}「${text}」在庫中沒有對應的印人 ⇒ 已拒絕提交；` +
-      `請改選既有印人，或先提交印人提案、經${ADMIN_LABEL}審覈通過後再選（不報錯即放行的自由文本已不再接受）。`
+      `請改選既有印人，或先舉薦印人、經${ADMIN_LABEL}審覈通過後再選（不報錯即放行的自由文本已不再接受）。`
   }
 }
 

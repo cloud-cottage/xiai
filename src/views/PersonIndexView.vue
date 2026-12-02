@@ -389,7 +389,7 @@ const emptyBody = computed(() => {
           data-person-proposal-entry="persons-index"
           @click="openProposalEntry"
         >
-          提交印人提案
+          舉薦印人
         </button>
       </div>
     </header>
