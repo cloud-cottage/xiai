@@ -23,7 +23,11 @@
  *     ② 只把 `href="/persons/` 改坏 ⇒ 读出的 href ≠ `/persons/<code>` —— 证明**探针能报红**
  *     （钩子真掉光 / href 真错时本套件一定判红，而非恒真）；
  *   E 索引载入失败 ⇒ 静默零渲染（钩子 DOM 0，且不抛错）；
- *   F 关键词无命中 ⇒ 钩子 DOM 0。
+ *   F 关键词无命中 ⇒ 钩子 DOM 0；
+ *   H **真实形状（本单修的回归）**：名册读面为空（`pending` 未落定 / 回落后本机无名册）⇒ 命中条
+ *     退回**已预热的 CARD 索引行**当行集 —— 索引行**无 `code` / `id` / `_id`、只有九位 `person_id`**
+ *     也照常上屏（`code = person_id`、`href = /persons/<person_id>`；索引行无生卒 ⇒ 标签只余姓名）；
+ *     负对照 ＝ 名册一恢复即回到名册行（`PR…`、带生卒），索引行**不顶替**。
  *
  * 纪律：不打印令牌 / 手机号；**零真实网络**（云函数走注入假体；读取面水合若在
  * 本机发起也只作旁路、不参与断言）；断言失败 ⇒ 退出码非 0。
@@ -131,6 +135,9 @@ const personCards = await server.ssrLoadModule('/src/services/personCards.js')
 const personsMod = await server.ssrLoadModule('/src/services/persons.js')
 const personSearch = await server.ssrLoadModule('/src/services/personSearch.js')
 const cloudbase = await server.ssrLoadModule('/src/data/cloudbase.js')
+/* **本机镜像写口（H 组用）**：清 / 还原名册行必须经 `storage.writeKey`（它会递增**写入代数**）
+   —— 直接改 localStorage 假体不递增代数 ⇒ `db.js::readCollection` 的读缓存不失效、读到旧行。 */
+const storage = await server.ssrLoadModule('/src/data/storage.js')
 const { default: SquareView } = await server.ssrLoadModule('/src/views/SquareView.vue')
 
 const { createSSRApp, h } = await import('vue')
@@ -207,12 +214,35 @@ const SEED_ROWS = [
 
 localStorageShim.setItem(PERSONS_STORAGE_KEY, JSON.stringify(SEED_ROWS))
 
+/* **真实形状的 CARD 索引行**（`listPersonCards` 行键面，照线上 `100000073` 陳巨來）：
+   **只有九位 `person_id`，没有 `code` / `id` / `_id`，也没有生卒**（索引行键面不含
+   `birth_year` / `death_year`）—— 命中条在「名册未落定」期间用的正是这种行。 */
+const INDEX_ROW_CARD = {
+  person_id: '100000073',
+  name: '陳巨來',
+  family_name: '陳',
+  given_name: '巨來',
+  courtesy_name: '巨來',
+  art_name: '塙齋',
+  zhaihao: '梅花草盦',
+  dynasty: '清',
+  tags: ['元朱文'],
+  cbdb_id: '70676',
+  biehao_text: '安持\n安持老人',
+  zhaihao_alts: []
+}
+
 /* **云函数注入假体**（零真实网络）：`listPersonCards` ⇒ 空 rows（索引「就绪」），
    其余 op ⇒ 结构化拒绝。索引空 ⇒ `personAttributesOf` 走本地行回落（名册行姓名照常）。 */
 function injectIndexOk() {
+  injectIndexRows([])
+}
+/* **索引假体（可指定行）**：与 `injectIndexOk` 同一通道，只是把 `rows` 换成调用方给的行 ——
+   供「真实形状」用例注入**只有九位 `person_id`、没有 `code`** 的 CARD 索引行。 */
+function injectIndexRows(rows) {
   setCloudFunctionTransport(async (name, data) => {
     if (data && data.op === 'listPersonCards') {
-      return { ok: true, result: { ok: true, rows: [], generated_at: 'ssr-test' } }
+      return { ok: true, result: { ok: true, rows: Array.isArray(rows) ? rows : [], generated_at: 'ssr-test' } }
     }
     return { ok: false, reason: 'NOT_FOUND', message: 'ssr-test: op 不在假体面内' }
   })
@@ -396,6 +426,47 @@ try {
       intact.hrefs[0] === `/persons/${intact.codes[0]}`,
     `变异href=${JSON.stringify(hrefMutated.hrefs)} 正常href=${JSON.stringify(intact.hrefs)}`
   )
+
+  /* ---------------- H：真实形状（索引行**无 `code`、只有 `person_id`**）＋ 名册未落定替身 ----------------
+     病根（线上实据）：名册读面 `db.js::readCollection` 的 `pending ⇒ 空集` 是**既有冻结口径**
+     （防「先假后真」，一字未改），而整轮水合**逐集合串行、末尾才原子发布快照** ⇒ 线上名册要
+     17〜20 秒才读得到（CARD 索引 1.7 秒就绪）⇒ 改前命中条的行集只有 `listPersons()`，名册为空
+     ⇒ 冷启动十几秒内**恒零渲染**（15 秒内看就是「某个关键词没有命中条」）；且行编码链只认
+     `code → id → _id`，索引行（封闭键面只有九位 `person_id`）即便进了行集也会被过滤掉。
+     本组两条：
+       ① 正例：名册空 ＋ 索引行**无 code / id / _id、只有 person_id** ⇒ 钩子照常渲染、
+          `code = person_id`、`href = /persons/<person_id>`、索引行无生卒 ⇒ 标签只余姓名；
+       ② 负对照：名册一恢复 ⇒ 行集回到名册行（`code = PR…`、标签带生卒），**不被索引行顶替**
+          —— 证明改的不是「恒渲染索引行」，且稳态行为与改前一致。 */
+  console.log('\n[H] 名册未落定 ⇒ 用已预热索引行当替身（索引行无 code、只有 person_id）')
+  storage.writeKey('persons', [])
+  check('名册读面已空（等价 pending / 失败回落后本机无名册）', personsMod.listPersons().length === 0, `length=${personsMod.listPersons().length}`)
+
+  injectIndexRows([INDEX_ROW_CARD])
+  const loadedCard = await personCards.loadPersonIndex({ force: true })
+  check('索引载入成功（真实形状行 1 条）', loadedCard && loadedCard.ok === true && loadedCard.count === 1, JSON.stringify(loadedCard))
+  check('索引行键面无 code / id / _id（只有九位 person_id）', !('code' in INDEX_ROW_CARD) && !('id' in INDEX_ROW_CARD) && !('_id' in INDEX_ROW_CARD) && INDEX_ROW_CARD.person_id === '100000073')
+
+  const htmlCard = await renderAt(`/?q=${encodeURIComponent('陳巨來')}`)
+  const cardProbe = probe(htmlCard)
+  readings.push(`[H] 名册空 + 索引行 => 容器=${cardProbe.containers} 条目=${cardProbe.items} codes=${JSON.stringify(cardProbe.codes)} | ${cardProbe.text}`)
+  check('容器钩子恰 1 处', cardProbe.containers === 1, `count=${cardProbe.containers}`)
+  check('条目照常渲染（1 条）', cardProbe.items === 1, `items=${cardProbe.items}`)
+  check('code = person_id（无 code / id / _id 的索引行也能上屏）', JSON.stringify(cardProbe.codes) === JSON.stringify(['100000073']), JSON.stringify(cardProbe.codes))
+  check('href = /persons/100000073（九位号详情页，实测可开）', JSON.stringify(cardProbe.hrefs) === JSON.stringify(['/persons/100000073']), JSON.stringify(cardProbe.hrefs))
+  check('索引行无生卒 ⇒ 标签只余「姓名（朝代）」', JSON.stringify(cardProbe.labels) === JSON.stringify(['陳巨來（清）']), JSON.stringify(cardProbe.labels))
+
+  /* 负对照：名册恢复 ⇒ 行集以名册为准（索引行不顶替）。 */
+  storage.writeKey('persons', SEED_ROWS)
+  check('名册已恢复', personsMod.listPersons().length >= SEED_ROWS.length, `length=${personsMod.listPersons().length}`)
+  const htmlRosterBack = await renderAt(`/?q=${encodeURIComponent('陳巨來')}`)
+  const rosterBack = probe(htmlRosterBack)
+  readings.push(`[H] 名册恢复 => 容器=${rosterBack.containers} 条目=${rosterBack.items} codes=${JSON.stringify(rosterBack.codes)} | ${rosterBack.text}`)
+  check('名册恢复后 code 回到名册行 PR…（索引行不顶替）', JSON.stringify(rosterBack.codes) === JSON.stringify(['PR900000001']), JSON.stringify(rosterBack.codes))
+  check('名册行标签带生卒（稳态与改前逐字一致）', JSON.stringify(rosterBack.labels) === JSON.stringify(['陳巨來（1904–1984 · 清）']), JSON.stringify(rosterBack.labels))
+  /* 收尾：恢复空索引假体（与 A〜G 同一状态），供 E 组与复跑。 */
+  injectIndexOk()
+  await personCards.loadPersonIndex({ force: true })
 
   /* ---------------- E：索引载入失败 ⇒ 静默零渲染 ---------------- */
   console.log('\n[E] 人物索引载入失败 ⇒ 静默零渲染（不抛错）')

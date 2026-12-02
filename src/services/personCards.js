@@ -138,6 +138,22 @@ export function personIndexStatus() {
   }
 }
 
+/**
+ * **索引行快照（只读）**：就緒 ⇒ 行數組（`normalizeIndexRow` 封閉鍵面 ＝ **只有九位 `person_id`、
+ * 沒有 `code`**）；未就緒 / 載入失敗 ⇒ `[]`。
+ *
+ * 用途（**本单**）：广场「印人命中条」在**名録快照未落定**期間用它當替身行集 —— 名録读面
+ * `readCollection` 的 `pending ⇒ 空集` 是**既有冻结口径**（防「先假後真」，一字不改），而整輪
+ * 水合是逐集合串行、**末尾才原子发布** ⇒ 名録要等十几秒才读得到；索引在启动引导里已预热
+ * （`bootstrap.js::loadPersonIndex`，进程内单例）⇒ 拿它当替身**零新增网络请求**、零 await。
+ * **只读**：交出的是快照行本身，调用方不得改写。
+ * @returns {Array<object>} 索引行（未就绪 ⇒ `[]`）
+ */
+export function personIndexRows() {
+  const state = indexState.value
+  return state && state.ok === true && Array.isArray(state.rows) ? state.rows : []
+}
+
 /** 索引行归一（封闭 10/12 键面；`person_id` 缺失 ⇒ 丢弃该行）。 */
 function normalizeIndexRow(row) {
   if (!row || typeof row !== 'object') return null

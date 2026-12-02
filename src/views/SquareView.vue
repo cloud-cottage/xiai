@@ -65,7 +65,15 @@ const showImageToggle = computed(() => keyword.value !== '')
        `/persons` 印家匯徵**同源**）；檢索算法真源 ＝ `services/personSearch.js`
        （`buildPersonIndex` ＋ `searchPersons`）—— **不另立第二套搜索、零新增網絡請求**
        （人物索引 `personCards.loadPersonIndex()` 進頁首屏已預熱，進程內單例）。
-   · **索引未就緒 / 載入失敗 ⇒ 靜默零渲染**（不報錯、不影響印章結果）；關鍵詞空 /
+   · **名録未落定 ⇒ 用已預熱的 CARD 索引行當替身（本單修）**：名録讀面
+     `readCollection` 的 `pending ⇒ 空集` 是**既有凍結口徑**（防「先假後真」，一字未改），
+     而整輪水合逐集合**串行**、**末尾才原子發布快照** ⇒ 線上實測名録要 **17〜20 秒**才讀得到
+     （索引 1.7 秒就緒）⇒ 改前命中條在冷啟動的十幾秒裡**恆零渲染**，15 秒內看就是「某個關鍵詞
+     沒有命中條」。故名録行集為空時退回 `personCards.personIndexRows()`（**同一份已預熱快照**、
+     零新請求）；名録一落定即回到名録行（顯示生卒、鏈接 `PR…` 號），穩態行為與改前逐字一致。
+   · 索引行**只有九位 `person_id`、沒有 `code`** ⇒ 行編碼取值鏈補末一項 `person_id`；
+     詳情頁 `loadPersonDetail` 本就認九位號（`/persons/100000073` 實測可開）⇒ 不上屏死鏈。
+   · 索引未就緒 / 載入失敗 ⇒ **靜默零渲染**（不報錯、不影響印章結果）；關鍵詞空 /
      無命中 ⇒ 同樣**零 DOM**（`v-if` 判據，不是 CSS 隱藏 / `disabled`）。
    · 顯示面：`姓名（生卒 · 朝代）`，缺值整段省略（不留空括號 / 雙點）；最多 3 位，
      超出 ⇒ 「共 N 位，查看全部」。鉤子：容器 `data-square-person-hits`、每條
@@ -84,10 +92,20 @@ function personHitNameOf(row) {
   return persons.personName(row) || ''
 }
 
-/** 行編碼（詳情路由參數）：`code` ⇒ `id` ⇒ `_id`。 */
+/** 行編碼（詳情路由參數）：`code` ⇒ `id` ⇒ `_id` ⇒ CARD `person_id`。
+ *  **末一項 `person_id`（本單補）**：名録未落定時命中條用**已預熱的 CARD 索引行**當替身，
+ *  索引行鍵面只有九位 `person_id`、沒有 `code`（`personCards.normalizeIndexRow` 封閉鍵面）
+ *  ⇒ 缺這項就把整行過濾掉（線上症狀：冷啟動十幾秒內命中條恆零渲染）。九位號是详情页
+ *  `loadPersonDetail` 本就認的編號形態（`getPersonCard` 載荷「九位號或 `PR…` 均可」，
+ *  實測 `/persons/100000073` 正常出頁）⇒ 鏈接可開、不是死鏈。 */
 function personHitCodeOf(row) {
   if (!row || typeof row !== 'object') return ''
-  return personHitText(row.code) || personHitText(row.id) || personHitText(row._id)
+  return (
+    personHitText(row.code) ||
+    personHitText(row.id) ||
+    personHitText(row._id) ||
+    personHitText(row.person_id)
+  )
 }
 
 /** 生卒（兩端 ⇒ `1904–1984`；只一端 ⇒ 該端；皆無 ⇒ 空串 ⇒ 該片段省略）。 */
@@ -103,16 +121,22 @@ function personHitDynastyOf(row) {
   return personHitText(row && row.dynasty)
 }
 
-/** 命中行（**全量**；關鍵詞空 / 索引未就緒 ⇒ `[]`）。 */
+/** 命中行（**全量**；關鍵詞空 / 索引未就緒 ⇒ `[]`）。
+ *  **行集（本單修）**：名録讀面 `listPersons()` 為空（`pending` 未落定 / 雲端失敗回落後
+ *  本機無名録 / 名録真空）⇒ 退回**已預熱的 CARD 索引行** `personCards.personIndexRows()`
+ *  （同一份啟動預熱快照、零新增網絡請求）；名録有行 ⇒ 仍以名録為準（穩態與改前逐字一致，
+ *  也避免同一人索引行 / 名録行各出一條）。 */
 const personHitRowsAll = computed(() => {
   const kw = keyword.value
   if (!kw) return []
   /* 索引未就緒（載入失敗 / 尚未落定）⇒ 靜默零渲染。 */
   if (!personCards.personIndexReady()) return []
   try {
-    const rows = persons.listPersons()
-    if (!Array.isArray(rows) || rows.length === 0) return []
-    return searchPersons(buildPersonIndex(rows), kw)
+    const roster = persons.listPersons()
+    const source =
+      Array.isArray(roster) && roster.length > 0 ? roster : personCards.personIndexRows()
+    if (!Array.isArray(source) || source.length === 0) return []
+    return searchPersons(buildPersonIndex(source), kw)
   } catch {
     /* 檢索面任何异常一律收斂為零命中：不報錯、不影響印章結果。 */
     return []
