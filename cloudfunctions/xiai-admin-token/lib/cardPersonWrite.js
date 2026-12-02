@@ -1,14 +1,15 @@
 'use strict'
 /**
- * 玺爱 · 管理员编辑面 · **CARD 主库写客户端（精简单写件）**
+ * 玺爱 · 管理员编辑面 · **CARD 主库写客户端（多字段写回件）**
  * ----------------------------------------------------------------------------
  * 口径（人类裁定，本单硬要求）：印人字段的**主存储是 CARD**（另一 CloudBase 环境里的云函数
  * `card-api`，集合 `card_persons`）；xiai 侧 `xiai_persons` 只是镜像 ＋ 工作流。
- * 因此**管理员编辑 `mature_year`（成熟年代）也必须写回 CARD** —— 否则详情页读 CARD
+ * 因此**管理员编辑的可映射属性也必须写回 CARD** —— 否则详情页 `getPersonCard`（CARD 优先）
  * 永远看不到该值。本文件是该写回的**唯一入口**（`lib/ops.js::OPS.updatePerson` 调用）。
  *
- * ① **只写一个键**：`mature_year`（封闭面 `MATURE_YEAR_FIELDS`，恰 1 键）。既有的 13 个可写
- *    字段**一律不走本件**（它们仍只落本地 `xiai_persons`，行为与本单改动前逐字不变）。
+ * ① **字段映射表单点（本文件独占；调用方不得自造第二套）**：`XIAI_TO_CARD_FIELDS`
+ *    （xiai 管理员可写键 ⇒ CARD `WRITABLE_FIELDS` 键）。上一轮只写 `mature_year` 一个键
+ *    （`MATURE_YEAR_FIELDS`，已并入本表）；**本单推广到全部可映射字段**。
  * ② **只经 HTTP 通道**访问 CARD（跨环境 ⇒ 不能 `callFunction`）。请求形如
  *    `POST <CARD_API_URL>  {op:'updatePersonFields', key, payload}`；回包一律带 `ok`，
  *    错误为 `{ok:false, code, msg}`（上游码逐字透传）。
@@ -26,6 +27,56 @@
  *
  * 顺序（硬定，由 `lib/ops.js` 保证）：**先 CARD、成功后再落本地 plan 写**；
  * CARD 失败 ⇒ 整单拒、零本地写入。本文件**只负责把 CARD 那一步做掉**，不碰任何本地写。
+ *
+ * ============================================================================
+ * 字段映射表（xiai 键 ⇒ CARD 键）—— **单点可查**（真源＝下方 `XIAI_TO_CARD_FIELDS`）
+ * ----------------------------------------------------------------------------
+ * ┌────────────────────┬────────────────────┬──────────────────────────────────┐
+ * │ xiai 键            │ CARD 键            │ 说明                             │
+ * ├────────────────────┼────────────────────┼──────────────────────────────────┤
+ * │ name               │ name               │ 同名直映                         │
+ * │ name_cht           │ —（**不写 CARD**） │ **例外**，见下方「`name_cht` 例外」│
+ * │ dynasty            │ dynasty            │ 同名直映                         │
+ * │ courtesy_name      │ courtesy_name      │ 同名直映                         │
+ * │ art_name           │ art_name           │ 同名直映                         │
+ * │ zhaihao            │ zhaihao            │ 同名直映                         │
+ * │ zhaihao_alts       │ zhaihao_alts       │ 同名直映（数组）                 │
+ * │ native_place       │ native_place       │ 同名直映                         │
+ * │ biehao_text        │ biehao_text        │ 同名直映                         │
+ * │ biography          │ biography          │ 同名直映                         │
+ * │ birth_year         │ birth_year         │ 同名直映                         │
+ * │ mature_year        │ mature_year        │ 同名直映（上一单；已并入本表）   │
+ * │ death_year         │ death_year         │ 同名直映                         │
+ * │ courtesy_alt_names │ courtesy_alt_names │ 同名直映（数组）                 │
+ * └────────────────────┴────────────────────┴──────────────────────────────────┘
+ * ⇒ 恰 14 个 xiai 管理员可写键全部登记在册（13 直映 ＋ 1 例外），**无遗漏**；
+ *   `scripts/verify-mature-year.mjs` 的 `S12` 机械断言 `PERSON_EDIT_ROW_KEYS` ⊆ 本表键面，
+ *   xiai 侧再扩键而本表未跟 ⇒ 断言当场报红（不让映射静默漂移）。
+ *
+ * **`name_cht` 例外（本单不向 CARD 写 `name_cht`）**：CARD 侧对应的不是同名单键，而是
+ * **拆分两键** `family_name_cht`（繁体姓）＋ `given_name_cht`（繁体名）；而 xiai 的
+ * `name_cht` 是**全名**。要写 CARD 就得先把全名拆成姓 / 名两段 —— **不猜拆字**（拆错会污染
+ * CARD 的唯一辨识面）⇒ **本单不写**，只在本地落。将来若要同步，须另开单定拆字规则。
+ *
+ * **值类型**：**年份字段（`birth_year` / `mature_year` / `death_year`）以本地原样
+ * （字符串或数字）送**，CARD 不校验（已知口径：card-api 把它们与 `birth_year` 走同一条
+ * 无类型门的路径）；数组原样送；**本件不做任何转写、不夹取、不静默丢**。
+ *
+ * ============================================================================
+ * **空值不写 ⇒ 「清空」无法同步到 CARD（已知局限，不隐藏）**
+ * ----------------------------------------------------------------------------
+ * xiai 语义：空串 / `null`（数组 `null` / `[]`）＝ **清除** ⇒ 本地落 `null`（数组落 `[]`）。
+ * 本写件**不写空值覆盖**：`cardFieldsFromXiai()` 单点过滤掉空值（口径照 card-api 的
+ * `isBlankValue`：`undefined` / `null` / 空串 / 纯空白 / 空数组 / 非有限数字）⇒
+ * **清空只落本地，CARD 保留原值** ⇒ 详情页（CARD 优先）**仍显示旧值**，清空**同步不到 CARD**。
+ * 要让清空也同步，必须另行开单（本单不猜、不写空值覆盖）。
+ *
+ * 如实记（免得把上游行为说错）：card-api `updatePersonFields` 里的 `isBlankValue` 跳过
+ * **只作用于 `STRING_FIELDS`**（`gender` / `cbdb_id` / `years_lived` / `birth_era_text` /
+ * `death_era_text` / `native_place_chs` / `biography_chs` / `family_name_cht` /
+ * `given_name_cht`）—— 而本单 13 个映射键**都不在** `STRING_FIELDS` 里，即 card-api 对这些键
+ * 其实**接受 `null`**（会真的清掉 CARD 值）。所以「清空同步不到 CARD」是**本写件侧自加的
+ * 口径**，不是上游强制；上游强制的那半边只覆盖 `STRING_FIELDS`（本单映射面与之交集为空）。
  */
 
 /** CARD API 入口（运行时配置，代码内零域名；与 `cardApi.js` 同名同值）。 */
@@ -37,8 +88,40 @@ const CARD_TIMEOUT_MS = 8000
 /** 落 CARD `source` 的本编辑面标记 ⇒ card-api 把它写进 `updated_by`（本单硬要求：`xiai-admin-edit`）。 */
 const CARD_UPDATED_BY = 'xiai-admin-edit'
 
-/** 本写件的**封闭字段面**（恰 1 键；越界一律不送 —— 上游 `WRITABLE_FIELDS` 同名同值）。 */
-const MATURE_YEAR_FIELDS = Object.freeze(['mature_year'])
+/**
+ * **字段映射表（xiai 键 ⇒ CARD 键）—— 唯一真源、单点可查**（表格式注释见文件头）。
+ *
+ * 值为 `null` ＝ **登记为「不写 CARD」的例外**（目前恰一个：`name_cht`）。
+ * 键面＝ xiai 管理员可写全集 14 键（`xiai-admin-token/lib/ops.js::PERSON_EDIT_ROW_KEYS`）。
+ * @type {Readonly<Record<string, string|null>>}
+ */
+const XIAI_TO_CARD_FIELDS = Object.freeze({
+  name: 'name',
+  /* **`name_cht` 例外**：CARD 侧是拆分的 `family_name_cht` / `given_name_cht`，而本键是全名
+     ⇒ 不猜拆字、本单不向 CARD 写（原因见文件头映射表）。 */
+  name_cht: null,
+  dynasty: 'dynasty',
+  courtesy_name: 'courtesy_name',
+  art_name: 'art_name',
+  zhaihao: 'zhaihao',
+  zhaihao_alts: 'zhaihao_alts',
+  native_place: 'native_place',
+  biehao_text: 'biehao_text',
+  biography: 'biography',
+  birth_year: 'birth_year',
+  mature_year: 'mature_year',
+  death_year: 'death_year',
+  courtesy_alt_names: 'courtesy_alt_names'
+})
+
+/**
+ * 本写件的**封闭 CARD 字段面**（＝映射表里非 `null` 的目标键，**恰 13 键**；由映射表派生，
+ * **不另抄第二份**）。越界键一律不送：`cardUpdateFields` 见到面外键 ⇒ `INVALID_ARG`
+ * （fail-closed —— 静默丢键会造出「本地有、CARD 无」的漂移，正是本单要修的病）。
+ * 与上游 `card-api/lib/ops.js::WRITABLE_FIELDS` 的交集关系：这 13 键**逐字都在**其内。
+ * @type {Readonly<string[]>}
+ */
+const CARD_WRITE_FACE = Object.freeze(Object.values(XIAI_TO_CARD_FIELDS).filter((key) => typeof key === 'string'))
 
 /** 结构化判别码（上游同名码逐字透传；`TEST_GUARD` 为本文件独占）。 */
 const CARD_CODES = Object.freeze({
@@ -46,7 +129,7 @@ const CARD_CODES = Object.freeze({
   CONFIG_MISSING: 'CONFIG_MISSING',
   /** 网络异常 / 超时 / 非 JSON 回包 / 回包缺 `ok`（上游无此码，本文件独占）。 */
   UPSTREAM_ERROR: 'UPSTREAM_ERROR',
-  /** 入参不合（`person_id` 形态 / 字段面为空 —— 本文件自己的前置校验）。 */
+  /** 入参不合（`person_id` 形态 / 字段面越界或为空 —— 本文件自己的前置校验）。 */
   INVALID_ARG: 'INVALID_ARG',
   /** 测试环境保护：设了哨兵（`XIAI_NO_REAL_CARD=1` / `NODE_ENV=test`）却未注入 transport ⇒ 抛错。 */
   TEST_GUARD: 'TEST_GUARD'
@@ -108,6 +191,20 @@ function text(value) {
 function validPersonId(value) {
   const id = text(value)
   return /^\d{1,9}$/.test(id) ? id : ''
+}
+
+/**
+ * **空值判定（口径照 card-api `isBlankValue`）**：`undefined` / `null` / 空串 / 纯空白 /
+ * 空数组 / 非有限数字 ⇒ 空。**空值一律不写 CARD**（见文件头「空值不写」局限说明）。
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isBlankCardValue(value) {
+  if (value === undefined || value === null) return true
+  if (typeof value === 'string') return value.trim() === ''
+  if (Array.isArray(value)) return value.length === 0
+  if (typeof value === 'number') return !Number.isFinite(value)
+  return false
 }
 
 /* ---------------------------------------------------------------------------
@@ -203,32 +300,69 @@ async function request(op, payload) {
 }
 
 /* ---------------------------------------------------------------------------
-   对外唯一写函数
+   对外写函数
    --------------------------------------------------------------------------- */
 
 /**
- * **把 `mature_year` 写到 CARD 主库（`updatePersonFields`；本单的唯一写入口）**。
+ * **xiai 补丁 ⇒ CARD 字段面（映射 ＋ 空值过滤；本文件的投影单点）**。
  *
- * 载荷 `{person_id, fields:{mature_year:<值>}, source:'xiai-admin-edit'}` —— `source`
- * 由 card-api 落进该行的 `updated_by`（本单硬要求记 `xiai-admin-edit`）。
- * 值**原样透传**（与本地 `patch.mature_year` 同值：整数年份串 / `null`＝清除），
- * **不做任何转写、不夹取、不静默丢** —— 值域判定在 `lib/ops.js::updatePerson` 的②已完成。
+ * 按 `XIAI_TO_CARD_FIELDS` 把 xiai 键换成 CARD 键；两处**一律不送**：
+ *   ① 映射值为 `null` / 未登记的键（＝ `name_cht` 例外，以及**未登记键**——后者由
+ *      `scripts/verify-mature-year.mjs::S12` 的键面覆盖断言兜住，不靠这里猜）；
+ *   ② **空值**（`isBlankCardValue`）—— **不写空值覆盖**；由此产生「清空同步不到 CARD」的
+ *      已知局限（见文件头）。**空值过滤只在本函数单点做**，`cardUpdateFields` 不再二次过滤
+ *      （二次过滤会把「清除」误判成 `fields 不能为空` ⇒ 整单被拒，那是错的）。
+ *
+ * 值**原样透传**（年份字段以本地字符串 / 数字原样送；数组原样送），**不做任何转写、不夹取**。
+ * @param {Record<string, *>} patch **已判定为实际变动（`changed`）**的 xiai 键值对
+ * @returns {Record<string, *>} CARD 键值对（可能为空对象 ＝ 「无字段可写 CARD」）
+ */
+function cardFieldsFromXiai(patch) {
+  const out = {}
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return out
+  for (const key of Object.keys(patch)) {
+    const target = XIAI_TO_CARD_FIELDS[key]
+    if (typeof target !== 'string') continue /* 例外键（`name_cht`）/ 未登记键 ⇒ 不写 CARD。 */
+    if (isBlankCardValue(patch[key])) continue /* 空值不写覆盖 ⇒ 清空只落本地（已知局限）。 */
+    out[target] = patch[key]
+  }
+  return out
+}
+
+/**
+ * **把一组已映射到 CARD 键的字段写到 CARD 主库（`updatePersonFields`；本单唯一写入口）**。
+ *
+ * 载荷 `{person_id, fields, source:'xiai-admin-edit'}` —— `source` 由 card-api 落进该行的
+ * `updated_by`（硬要求记 `xiai-admin-edit`）。字段值**原样透传**（值域判定在
+ * `lib/ops.js::updatePerson` 的②已完成；空值过滤在 `cardFieldsFromXiai` 单点已完成）。
+ *
+ * 三道前置门（任一不过 ⇒ `{ok:false, code:'INVALID_ARG'}`，**零请求**）：
+ *   ① `person_id` 形态（本地行没有可用 `card_id` ⇒ **fail-closed**：不猜、不降级成「只写本地」）；
+ *   ② 每个键 ∈ `CARD_WRITE_FACE`（面外键 ⇒ 拒，**不静默丢**）；
+ *   ③ 字段面非空（与上游 `fields 不能为空` 同尺）。
  *
  * 失败一律回 `{ok:false, code}`（**不抛**，除⑤哨兵外）⇒ 调用方据此**整单拒、零本地写入**。
  * @param {string} personId CARD `person_id`（来自本地行 `card_id`）
- * @param {string|number|null} value 成熟年代值（`null` ＝ 清除）
+ * @param {Record<string, *>} fields **已映射**的 CARD 键值对（来自 `cardFieldsFromXiai`）
  * @returns {Promise<{ok:true, personId:string, changed:Array<string>, version:number, raw:object}
  *          |{ok:false, code:string, raw?:object}>}
  */
-async function cardUpdateMatureYear(personId, value) {
+async function cardUpdateFields(personId, fields) {
   const id = validPersonId(personId)
   /* 本地行没有可用 `card_id` ⇒ **fail-closed**：不猜、不降级成「只写本地」。 */
   if (!id) return { ok: false, code: CARD_CODES.INVALID_ARG }
-  const fields = {}
-  fields[MATURE_YEAR_FIELDS[0]] = value === undefined ? null : value
+  const send = {}
+  if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+    for (const key of Object.keys(fields)) {
+      /* 面外键 ⇒ 拒（**不静默丢**：静默丢会造出「本地有、CARD 无」的漂移）。 */
+      if (CARD_WRITE_FACE.indexOf(key) === -1) return { ok: false, code: CARD_CODES.INVALID_ARG }
+      send[key] = fields[key]
+    }
+  }
+  if (Object.keys(send).length === 0) return { ok: false, code: CARD_CODES.INVALID_ARG }
   const res = await request('updatePersonFields', {
     person_id: id,
-    fields,
+    fields: send,
     source: CARD_UPDATED_BY
   })
   if (!res.ok) return { ok: false, code: res.code, raw: res.raw }
@@ -241,12 +375,32 @@ async function cardUpdateMatureYear(personId, value) {
   }
 }
 
+/**
+ * **兼容包装（上一单的单键写入口；现仅测试 / 旧调用点在用）**：`mature_year` 单键写。
+ * 语义＝ `cardUpdateFields(personId, {mature_year: value})` —— 注意它是**裸写**：
+ * 值为 `null` 时**会**送到 CARD（`mature_year` 不在上游 `STRING_FIELDS`，card-api 接受 `null`
+ * ⇒ 真的清掉 CARD 值）。生产路径一律走 `cardFieldsFromXiai` ＋ `cardUpdateFields`，
+ * 空值在投影阶段就被滤掉，**不会**走到这里。
+ * @param {string} personId CARD `person_id`
+ * @param {string|number|null} value 成熟年代值
+ * @returns {Promise<{ok:true, personId:string, changed:Array<string>, version:number, raw:object}
+ *          |{ok:false, code:string, raw?:object}>}
+ */
+async function cardUpdateMatureYear(personId, value) {
+  const fields = {}
+  fields.mature_year = value === undefined ? null : value
+  return cardUpdateFields(personId, fields)
+}
+
 module.exports = {
   CARD_CODES,
   CARD_URL_ENV,
   CARD_TIMEOUT_MS,
   CARD_UPDATED_BY,
-  MATURE_YEAR_FIELDS,
+  XIAI_TO_CARD_FIELDS,
+  CARD_WRITE_FACE,
+  cardFieldsFromXiai,
+  cardUpdateFields,
   cardUpdateMatureYear,
   setCardTransport,
   setCardSecretProvider,

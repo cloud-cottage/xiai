@@ -38,6 +38,9 @@
  *      从名錄选既有）＋ 零写入；
  *   B5 CARD 超时 / 不可用 ⇒ `UPSTREAM_ERROR` ＋ 零写入（**不盲建指针行**、不消耗号源）；
  *   B6 本地已有该 `card_id` 指针行 ⇒ 复用其 `id`（零新增行、零 CARD 调用）。
+ *   B7–B7e **面行 `author` 同批写（作者写入路径修复单｜行为对照）**：`author:''` ＋ 有名字的印人
+ *      ⇒ 面行 `author` ＝ 展示名（零 CARD 调用）；**取不到名 ⇒ `author` 键缺席**（不是空串、
+ *      零 CARD 调用）；行上既有自由文本 ⇒ **逐字保留**（不被展示名 / 空串覆盖）。
  *
  * 用法：`node scripts/verify-card-adoption.mjs`（任一断言失败 ⇒ 退出码非 0）
  */
@@ -766,15 +769,16 @@ const PERSON_ATTR_KEYS = ['family_name', 'given_name', 'courtesy_names', 'art_na
 const { createHash } = require('node:crypto')
 const PERSON_KEEP_11_KEYS = ['_id', 'id', 'code', 'card_id', 'source', 'source_id', 'source_person_id', 'proposal_id', 'created_at', 'updated_at', 'created_by']
 
-/** 上传通道单面（形态门要求：64 位小写 hex 摘要 ＋ 键内摘要 ≡ `image_sha256`）。 */
-function uploadFace(tag, authorPersonId) {
+/** 上传通道单面（形态门要求：64 位小写 hex 摘要 ＋ 键内摘要 ≡ `image_sha256`）。
+ *  `authorText` 可覆盖（**作者写入路径修复单**行为对照用：`''` ＝ 行上无既有文字）。 */
+function uploadFace(tag, authorPersonId, authorText = '趙之謙') {
   const sha = createHash('sha256').update(String(tag)).digest('hex')
   return {
     kind: 'FACE',
     seal_name: '上傳印',
     dynasty: '清中期',
     seal_type: '私印',
-    author: '趙之謙',
+    author: authorText,
     author_person_id: authorPersonId,
     image_sha256: sha,
     image_bytes: 2048,
@@ -932,6 +936,59 @@ const faceWritesOf = (res) => ((res.plan && res.plan.writes) || []).filter((w) =
     { ok: true, personWrites: 0, faceAuthor: 'PR000000310' },
     { ok: res.ok, personWrites: personWriteOf(res).length, faceAuthor: (faceWritesOf(res)[0] || {}).doc.author_person_id })
   check('B6b', '跨请求幂等：**零 CARD 调用**（本地镜像即命中，不重复验证）', 0, card.state.calls.length)
+}
+
+/* B7（作者写入路径修复单｜行为对照）：面行 `author` 同批写三态 ——
+   ① `author:''` ＋ **有名字**的印人 ⇒ 面行 `author` ＝ 展示名（本地行即命中 ⇒ 零 CARD 调用）；
+   ② **取不到名** ⇒ `author` 键**缺席**（`'author' in doc` ＝ false；**不是空串**）＋ 零 CARD 调用；
+   ③ 行上**既有自由文本** ⇒ 逐字保留（不被展示名 / 空串覆盖）。 */
+{
+  /* ① 本地印人行带整名 ⇒ 取到展示名。 */
+  const card = makeFakeCard()
+  const journal = { collections: [], writes: 0 }
+  ops.setOpsDbProvider(makeFakeDb({
+    xiai_persons: [{ _id: 'PR000000321', id: 'PR000000321', code: 'PR000000321', name: '巴慰祖', source: 'seed' }],
+    xiai_server_secrets: [secretRow]
+  }, journal))
+  cardApi.resetCardSourceIndex()
+  cardApi.setCardTransport(card.transport)
+  const res = await uploadRun(uploadPayload('req-b7a', [uploadFace('b7a-face', 'PR000000321', '')]))
+  const docNamed = (faceWritesOf(res)[0] || {}).doc || {}
+  check('B7', "① `author:''` ＋ 有名字的印人 ⇒ 面行 `author` ＝ 展示名（`巴慰祖`）",
+    { ok: true, author: '巴慰祖' }, { ok: res.ok === true, author: docNamed.author })
+  check('B7b', '① 展示名取自本地印人行 ⇒ **零 CARD 调用**（不为写名打上游）', 0, card.state.calls.length)
+}
+{
+  /* ② 本地印人行**无任何名键**（且无 `card_id`）⇒ 取不到名 ⇒ `author` 键缺席。 */
+  const card = makeFakeCard()
+  const journal = { collections: [], writes: 0 }
+  ops.setOpsDbProvider(makeFakeDb({
+    xiai_persons: [{ _id: 'PR000000322', id: 'PR000000322', code: 'PR000000322', source: 'seed' }],
+    xiai_server_secrets: [secretRow]
+  }, journal))
+  cardApi.resetCardSourceIndex()
+  cardApi.setCardTransport(card.transport)
+  const res = await uploadRun(uploadPayload('req-b7c', [uploadFace('b7c-face', 'PR000000322', '')]))
+  const docUnnamed = (faceWritesOf(res)[0] || {}).doc || {}
+  check('B7c', '② 取不到名 ⇒ 面行 `author` 键**缺席**（`\'author\' in doc` ＝ false；**不是空串**）',
+    { ok: true, hasAuthor: false, author: undefined },
+    { ok: res.ok === true, hasAuthor: Object.prototype.hasOwnProperty.call(docUnnamed, 'author'), author: docUnnamed.author })
+  check('B7d', '② 取不到名 ⇒ **零 CARD 调用**（本地无名、无 `card_id` ⇒ 不打上游）', 0, card.state.calls.length)
+}
+{
+  /* ③ 行上既有自由文本 ＋ 取不到名 ⇒ 既有文字逐字保留。 */
+  const card = makeFakeCard()
+  const journal = { collections: [], writes: 0 }
+  ops.setOpsDbProvider(makeFakeDb({
+    xiai_persons: [{ _id: 'PR000000323', id: 'PR000000323', code: 'PR000000323', source: 'seed' }],
+    xiai_server_secrets: [secretRow]
+  }, journal))
+  cardApi.resetCardSourceIndex()
+  cardApi.setCardTransport(card.transport)
+  const res = await uploadRun(uploadPayload('req-b7e', [uploadFace('b7e-face', 'PR000000323', '既有自由文本甲（原樣）')]))
+  const docExisting = (faceWritesOf(res)[0] || {}).doc || {}
+  check('B7e', '③ 取不到名 ⇒ 行上既有自由文本**逐字保留**（不被展示名 / 空串覆盖）',
+    { ok: true, author: '既有自由文本甲（原樣）' }, { ok: res.ok === true, author: docExisting.author })
 }
 
 /* ---------------------------------------------------------------------------

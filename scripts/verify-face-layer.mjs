@@ -24,6 +24,10 @@
  * H. **三新 op 行为面**（v1.113 `ADMIN_OPS` 41 → 44：`migrateEdgeFaces` / `deleteWholeSealImage` /
  *    `setBaseFace`）—— 注入式假 DB ＋ 假对象删除缝，直调 `ops.ADMIN_OPS[<op>]` 走真实注册面 →
  *    薄委派 → `lib/faceLayerOps.js` 真实现（零网络、零生产数据）。
+ * I. **作者写入路径静态探针**（作者写入路径修复单）：5 个写点窗口（`lib/ops.js`×2 /
+ *    `lib/sealCards.js`×1 / `lib/books.js`×2）各须**同时**出现「同写行」标记行与
+ *    `authorTextOf(` 取名调用；负对照：内存里删掉某一处「同写行」行 / 摘掉某一处
+ *    `authorTextOf(` ⇒ 探针必须判红（证明判负非空转）。
  *
  * 纪律：零外部网络、零生产写入；不打印任何密钥 / 令牌；断言失败 ⇒ 退出码非 0。
  *
@@ -1143,6 +1147,55 @@ const objectKeyOf = (tag) => `xiai/images/${tag.slice(0, 2)}/${tag.repeat(64).sl
     raw: rawHits,
     newOpsFileClean: strippedHits.indexOf('faceLayerOps.js') === -1 && rawHits.indexOf('faceLayerOps.js') === -1
   })
+}
+
+/* ===========================================================================
+   I. 作者写入路径静态探针（作者写入路径修复单）
+   ---------------------------------------------------------------------------
+   5 个写点窗口 —— `lib/ops.js` 写点 1 / 写点 2、`lib/sealCards.js` 写点 3、
+   `lib/books.js` 写点 4（`createBook` 建行 doc）/ 写点 5（`updateBook` patch）——
+   每窗必须**同时**出现：
+     ① 「同写行」标记注释行（`同写行（静态探针判据，恰一行）` 那一行）；
+     ② `authorTextOf(` 取名调用（**只经导出面**，窗内不得出现 `require('./authorText.js')`）。
+   窗口切法写死：从「写点 N」注释起、到该写点的展开行止（含）；**锚点找不到 ⇒ 窗口 ＝ ''（必红）**
+   （防「把注释挪走」式的假绿）。
+   负对照（证明判负非空转）：内存里删掉某一处「同写行」行 / 摘掉某一处 `authorTextOf(` ⇒
+   同一把 `windowOk` 必须判红（返回 `false`）。
+   =========================================================================== */
+section('I', '作者写入路径静态探针：5 个写点窗口（ops×2 / sealCards×1 / books×2）同写行 ＋ authorTextOf( 各在场 ＋ 负对照判红')
+{
+  const LIB_DIR = 'cloudfunctions/xiai-user-token/lib'
+  const srcOf = (name) => readFileSync(path.join(ROOT, LIB_DIR, name), 'utf8')
+  /** 窗口切片：`start` 起 → 第一处 `end` 止（含）；任一锚点缺失 ⇒ `''`（探针必红）。 */
+  const windowOf = (src, start, end) => {
+    const from = src.indexOf(start)
+    if (from === -1) return ''
+    const to = src.indexOf(end, from)
+    return to === -1 ? '' : src.slice(from, to + end.length)
+  }
+  /** 判据单点：窗口内「同写行」标记行与 `authorTextOf(` 调用**两者皆在**才算绿。 */
+  const windowOk = (window) => window.indexOf('同写行') !== -1 && window.indexOf('authorTextOf(') !== -1
+  const WINDOWS = [
+    { id: 'I1', file: 'ops.js', start: '写点 1', end: '...faceAuthorWrite,' },
+    { id: 'I2', file: 'ops.js', start: '写点 2', end: '...faceAuthorWrite,' },
+    { id: 'I3', file: 'sealCards.js', start: '写点 3', end: '...authorWrite,' },
+    { id: 'I4', file: 'books.js', start: '写点 4', end: '...authorNameWrite,' },
+    { id: 'I5', file: 'books.js', start: '写点 5', end: 'Object.assign(patch, authorNameWrite)' }
+  ]
+  const windows = {}
+  for (const spec of WINDOWS) {
+    const window = windowOf(srcOf(spec.file), spec.start, spec.end)
+    windows[spec.id] = window
+    check(spec.id, `静态探针：\`${spec.file}\` 写点窗口（${spec.start} 起、到该写点展开行止）同时含「同写行」标记行与 \`authorTextOf(\``, true, windowOk(window))
+  }
+  /* 负对照 ①：内存里删掉写点 1 窗内**所有**含「同写行」的行 ⇒ 同一把尺必须判红。 */
+  const withoutSameWriteLine = windows.I1.split('\n').filter((line) => line.indexOf('同写行') === -1).join('\n')
+  check('I6', '负对照 canary：内存删掉 `ops.js` 写点 1 的「同写行」行 ⇒ 探针判红（`false`）', false, windowOk(withoutSameWriteLine))
+  /* 负对照 ②：内存里把写点 4 窗内的 `authorTextOf(` 摘掉 ⇒ 同一把尺必须判红。 */
+  check('I7', '负对照 canary：内存把 `books.js` 写点 4 的 `authorTextOf(` 摘掉 ⇒ 探针判红（`false`）', false, windowOk(windows.I4.replace('authorTextOf(', 'authorTextOf__REMOVED(')))
+  /* 自证锚点在场（防「窗口切空 ⇒ 两个判据都 false ⇒ 负对照碰巧绿」的空转）。 */
+  check('I8', '锚点自证：5 个窗口均非空（切片确有内容，正 / 负对照非空转）', [true, true, true, true, true],
+    WINDOWS.map((spec) => windows[spec.id].length > 24))
 }
 
 /* 卸掉注入缝（不留全局污染；后续段 / 进程复用不继承假 DB）。 */

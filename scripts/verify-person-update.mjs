@@ -203,9 +203,10 @@ function createStore(seedRows) {
 const store = createStore([BASE])
 ops.setOpsDbProvider(store.provider)
 
-/* **成熟年代先写 CARD（本单）**：`updatePerson` 载荷含 `mature_year` 时会先打 CARD 主库 ——
-   本套件**离线**（哨兵 `XIAI_NO_REAL_CARD=1` 已置）⇒ 注入**假 transport ＋ 假密钥读点**，
-   零真网；`CARD_CALLS` 留作「先 CARD、后本地」与失败分支的读数（见 K 段）。 */
+/* **可映射字段先写 CARD（本单推广；上一单只到 `mature_year`）**：`updatePerson` 里**实际变动且
+   能映射到 CARD** 的字段（映射表 `XIAI_TO_CARD_FIELDS`；`name_cht` 例外不映射、空值不写）会先打
+   CARD 主库 —— 本套件**离线**（哨兵 `XIAI_NO_REAL_CARD=1` 已置）⇒ 注入**假 transport ＋ 假密钥读点**，
+   零真网；`CARD_CALLS` 留作读数（判读见 `scripts/verify-mature-year.mjs` 的 A / B / C 段）。 */
 const cardPersonWrite = require(path.join(FUNCTION_DIR, 'lib/cardPersonWrite.js'))
 const CARD_CALLS = []
 cardPersonWrite.setCardSecretProvider(async () => ({

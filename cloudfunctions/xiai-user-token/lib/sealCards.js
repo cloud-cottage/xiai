@@ -129,6 +129,9 @@ const cardApi = require('./cardApi.js')
 /* **作者校验（§3.82）实现单点**：归一 / 四道匹配 / 载荷与回包键面的**纯函数引擎**在
    `lib/authorMatch.js`（零 DB、零写点）；本文件只做**读写接线**（与 `repairPrimaryFace` 同法）。 */
 const authorMatch = require('./authorMatch.js')
+/* **作者展示名单点（写入路径修复单）**：`repairAuthorPersonId` 面行 `update` 同批写 `author`
+   的**唯一取名入口**（不自拼取名、不新建第二个 CARD 客户端）。 */
+const authorText = require('./authorText.js')
 
 /** 延迟取 `lib/ops.js`（打破加载环；离线自检不需要 SDK）。 */
 function opsOf() {
@@ -2330,6 +2333,22 @@ async function repairAuthorPersonId(payload, identity, context) {
   for (const target of targets) {
     attempted.push(target)
     try {
+      /* **同批写 `author`（作者写入路径修复单｜写点 3）**：**行上既有自由文本优先保留**
+         （AC-719「不改 `author` 原文」⇒ 既有文字逐字回写、绝不被展示名覆盖）；既有文字为空时
+         才经取名单点 `authorTextOf` 取展示名补洞；两者皆取不到 ⇒ **不写该键**（绝不空串覆盖）。 */
+      const authorExisting = target.queryRaw
+      const authorTextRes =
+        authorExisting === '' ? await authorText.authorTextOf(target.personId, { existingText: authorExisting }) : null
+      if (authorTextRes !== null && authorTextRes.ok !== true) {
+        log.warn('repairAuthorPersonId.authorText.skipped', {
+          message: `取不到作者展示名 ⇒ 不寫 author 鍵（行上既有自由文本保留）`,
+          faceId: target.rowId,
+          personId: target.personId,
+          code: authorTextRes.code
+        })
+      }
+      /* **同写行（静态探针判据，恰一行）**：既有自由文本优先回写；空文本才用展示名；皆无 ⇒ 不写该键。 */
+      const authorWrite = authorExisting !== '' ? { author: authorExisting } : authorTextRes !== null && authorTextRes.ok === true ? { author: authorTextRes.name } : {}
       await ops.persist({
         writes: [
           {
@@ -2337,6 +2356,7 @@ async function repairAuthorPersonId(payload, identity, context) {
             collection: ops.COLLECTIONS.faces,
             match: { _id: target.rowId },
             doc: {
+              ...authorWrite,
               author_person_id: target.personId,
               author_match: {
                 field: target.field,

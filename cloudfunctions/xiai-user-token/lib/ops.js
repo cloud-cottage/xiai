@@ -76,6 +76,12 @@ const aiUsage = require('./aiUsage.js')
    （零集合句柄字面 ⇒ 靜態門 A8 / A8b / D4 照舊成立）。本文件只給它供**密鑰讀點**，
    並在兩條印人採納路徑上把 CARD 寫入排在本地寫入之前（見下方接入點注釋）。 */
 const cardApi = require('./cardApi.js')
+/* **作者展示名单点（写入路径修复单）**：`lib/authorText.js::authorTextOf` —— 凡本文件落
+   `author_person_id` 的行（两条印面构造单点），**同一批**用它取该人展示名落 `author`；
+   取不到名 ⇒ 保留既有文字 / 不写该键（**绝不空串覆盖**），只进 `log.warn` 打点
+   （`authorTextSkipped` **不入回包键面** —— 回包 / 载荷键面零新增）。
+   本文件只 `require` 它（不自拼取名、不新建第二个 CARD 客户端）。 */
+const authorText = require('./authorText.js')
 
 /* ---------------------------------------------------------------------------
    **客户端初始化单点（2026-10-29 单；应急修单：修生产回滚根因）**：`initClientFromEnv()`
@@ -6143,6 +6149,25 @@ async function buildSealAcceptanceFromImport(row, seals, faces, identity, at, im
     const faceNo = issuedFace.no
     const faceCode = codeId.encodeFaceCode(faceNo)
     if (!faceCode.ok) return { ok: false, reason: REASONS.INVALID_VALUE }
+    /* **同批写 `author`（作者写入路径修复单｜写点 1）**：`author_person_id` 非空 ⇒ 本批经取名单点
+       `authorTextOf` 取该人展示名落 `author`；**取不到名 ⇒ 不写该键**（既有文字逐字保留、绝不
+       空串覆盖，取名失败只进 `log.warn`、绝不放大成整单失败）；引用为空 ⇒ 逐字沿用旧面（键面不减）。 */
+    const faceAuthorPersonId = text(face.author_person_id)
+    const faceAuthorExisting = text(face.author)
+    const faceAuthorText =
+      faceAuthorPersonId === ''
+        ? null
+        : await authorText.authorTextOf(faceAuthorPersonId, { existingText: faceAuthorExisting })
+    if (faceAuthorText !== null && faceAuthorText.ok !== true) {
+      log.warn('sealAcceptance.authorText.skipped', {
+        message: `取不到作者展示名 ⇒ 不寫 author 鍵（既有文字逐字保留）`,
+        faceId,
+        personId: faceAuthorPersonId,
+        code: faceAuthorText.code
+      })
+    }
+    /* **同写行（静态探针判据，恰一行）**：取到名 ⇒ 写展示名；否则保留既有文字；两者皆无 ⇒ 不写该键。 */
+    const faceAuthorWrite = faceAuthorText !== null && faceAuthorText.ok === true ? { author: faceAuthorText.name } : faceAuthorPersonId === '' || faceAuthorExisting !== '' ? { author: faceAuthorExisting } : {}
     faceDocs.push({
       id: faceId,
       sealId: stampId,
@@ -6157,7 +6182,7 @@ async function buildSealAcceptanceFromImport(row, seals, faces, identity, at, im
       seal_type: text(face.seal_type),
       face_style: text(face.face_style),
       seal_class: text(face.seal_class),
-      author: text(face.author),
+      ...faceAuthorWrite,
       author_person_id: text(face.author_person_id),
       transcription: text(face.transcription),
       /* **影面新增鍵**（原样收；值域不封閉）。 */
@@ -6344,6 +6369,25 @@ async function buildMissingFaceDocsOfExistingSeal(row, existing, identity, at) {
     const faceCode = codeId.encodeFaceCode(issued.no)
     if (!faceCode.ok) return { ok: false }
     const isEdge = face.kind === 'EDGE'
+    /* **同批写 `author`（作者写入路径修复单｜写点 2）**：与新建采纳同一把尺 —— `author_person_id`
+       非空 ⇒ 经取名单点 `authorTextOf` 取展示名落 `author`；**取不到名 ⇒ 不写该键**（既有文字
+       逐字保留、绝不空串覆盖）；引用为空 ⇒ 逐字沿用旧面（键面不减）。 */
+    const faceAuthorPersonId = text(face.author_person_id)
+    const faceAuthorExisting = text(face.author)
+    const faceAuthorText =
+      faceAuthorPersonId === ''
+        ? null
+        : await authorText.authorTextOf(faceAuthorPersonId, { existingText: faceAuthorExisting })
+    if (faceAuthorText !== null && faceAuthorText.ok !== true) {
+      log.warn('sealMissingFace.authorText.skipped', {
+        message: `取不到作者展示名 ⇒ 不寫 author 鍵（既有文字逐字保留）`,
+        faceId,
+        personId: faceAuthorPersonId,
+        code: faceAuthorText.code
+      })
+    }
+    /* **同写行（静态探针判据，恰一行）**：取到名 ⇒ 写展示名；否则保留既有文字；两者皆无 ⇒ 不写该键。 */
+    const faceAuthorWrite = faceAuthorText !== null && faceAuthorText.ok === true ? { author: faceAuthorText.name } : faceAuthorPersonId === '' || faceAuthorExisting !== '' ? { author: faceAuthorExisting } : {}
     faceDocs.push({
       id: faceId,
       sealId: stampId,
@@ -6358,7 +6402,7 @@ async function buildMissingFaceDocsOfExistingSeal(row, existing, identity, at) {
       seal_type: text(face.seal_type),
       face_style: text(face.face_style),
       seal_class: text(face.seal_class),
-      author: text(face.author),
+      ...faceAuthorWrite,
       author_person_id: text(face.author_person_id),
       transcription: text(face.transcription),
       image_source_kind: text(face.image_source_kind),
@@ -13352,6 +13396,10 @@ module.exports = {
      「任何入参键 ⇒ `INVALID_FIELD` ＋ 零读取」；实现本体只经 `OPS.myRole` 调用。 */
   MY_ROLE_ALLOWED_KEYS,
   readPersonRow,
+  /* **作者展示名单点（写入路径修复单）**：`lib/authorText.js::authorTextOf` **只登记到导出面**
+     （实现零改）—— `lib/books.js` 两处写点经它同批写 `author_name`（本文件已是 `authorText.js`
+     的唯一 `require` 方；离线桩缺该能力 ⇒ 调用方按「取不到名 ⇒ 不写该键」同一语义处理）。 */
+  authorTextOf: authorText.authorTextOf,
   readPersonProposalRow,
   readPersonImportRow,
   readSealImportRow,

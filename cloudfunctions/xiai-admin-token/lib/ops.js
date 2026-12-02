@@ -1385,8 +1385,9 @@ const OPS = Object.freeze({
    *   → ② **值域门**（逐字段长度上限 / 数组形态 ＋ 项数 ＋ 去重保序去空 / 尖括号 / 控制字符；
    *      **空串 · 空数组 ＝ 清除，未传 ＝ 不改**）
    *   → ③ 服务端身份（`identityUsable`；载荷里的身份键已在①被拒）
-   *   → ④ 读行（只读）→ ⑤ 存在性门 → ⑥ 实质变化判定 → **载荷含 `mature_year` ⇒ 先写 CARD
-   *      （`lib/cardPersonWrite.js`；失败 ⇒ 整单拒、零本地写）** → ⑦ 产出落盘计划（落库在 `persist()`）。
+   *   → ④ 读行（只读）→ ⑤ 存在性门 → ⑥ 实质变化判定 → **`changed` 里实际变动且能映射到 CARD
+   *      的字段 ⇒ 先写 CARD（`lib/cardPersonWrite.js::cardUpdateFields`，映射表单点；失败 ⇒
+   *      整单拒、零本地写）** → ⑦ 产出落盘计划（落库在 `persist()`）。
    * **`created_at` / `created_by` 一字不动**；`updated_at` 取**服务端时钟**；
    * **无实质变化 ⇒ `ok:true` ＋ `changed:[]` ＋ 无落盘计划**（不谎报写入）。
    * 回包 `row` **只带白名单字段 ＋ `_id` ＋ `updated_at`**（`plan` 由 `index.js` 消费、**恒不外传**）。
@@ -1524,15 +1525,25 @@ const OPS = Object.freeze({
     })
     const at = new Date(Math.floor(Number(nowSeconds)) * 1000).toISOString()
 
-    /* ⑤-b **成熟年代先寫 CARD（本單硬口徑；顺序硬定）**：**载荷含 `mature_year`** ⇒ **先**写 CARD 主库
-       （`lib/cardPersonWrite.js::cardUpdateMatureYear`，`source='xiai-admin-edit'`），**成功之后**才允许
-       产出本地落盘计划（⑦）；**CARD 失败（网络 / 非 ok / 未配置 / 該人不在 CARD）⇒ 整单拒**
-       （结构化拒绝 ＋ **零本地写入**，`plan` 恒不返回）—— **不得本地写完再补 CARD**（那会让详情页
-       读 CARD 永远看不到该值，形成「xiai 有、CARD 无」的双主库漂移）。
-       **既有的 13 个字段一律不走本件**：载荷不含 `mature_year` ⇒ 本分支零执行，其判定与写入
-       行为与本单改动前**逐字不变**。 */
-    if (Object.prototype.hasOwnProperty.call(payload, 'mature_year')) {
-      const cardWrite = await cardPersonWrite.cardUpdateMatureYear(text(row.card_id), patch.mature_year)
+    /* ⑤-b **可映射字段先寫 CARD（本單硬口徑；顺序硬定）**：**`changed` 里实际变动、且能映射到
+       CARD 的字段**（映射表 `lib/cardPersonWrite.js::XIAI_TO_CARD_FIELDS` 单点：13 个同名直映 ＋
+       `name_cht` 例外**不映射**；空值一律不送）⇒ **先**写 CARD 主库（`cardUpdateFields`，
+       `source='xiai-admin-edit'`），**成功之后**才允许产出本地落盘计划（⑦）；
+       **CARD 失败（网络 / 非 ok / 未配置 / 該人不在 CARD）⇒ 整单拒**（结构化拒绝 ＋
+       **零本地写入**，`plan` 恒不返回）—— **不得本地写完再补 CARD**（那会让详情页读 CARD
+       永远看不到该值，形成「xiai 有、CARD 无」的双主库漂移）。
+       **无可写字段 ⇒ 零 CARD 调用、直接落本地**：`changed` 为空（无实质变化）／只动了
+       `name_cht`（例外不写 CARD）／只动了**被清空**的字段（**空值不写覆盖 ⇒ 清空同步不到 CARD**，
+       该局限写在 `cardPersonWrite.js` 文件头）—— 三种情形都不打 CARD。
+       **本地行无 `card_id` 而确有可写字段 ⇒ `INVALID_ARG` 整单拒**（与上一单 `mature_year`
+       那条既有行为**逐字一致**：不猜、不降级成「只写本地」）。 */
+    const changedPatch = {}
+    changed.forEach((key) => {
+      changedPatch[key] = patch[key]
+    })
+    const cardFields = cardPersonWrite.cardFieldsFromXiai(changedPatch)
+    if (Object.keys(cardFields).length > 0) {
+      const cardWrite = await cardPersonWrite.cardUpdateFields(text(row.card_id), cardFields)
       if (!cardWrite.ok) return cardEditCardDenial(cardWrite)
     }
 

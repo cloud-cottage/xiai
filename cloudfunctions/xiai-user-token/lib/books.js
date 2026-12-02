@@ -575,6 +575,21 @@ async function createBook(payload, identity, context) {
   }
   /* ⑨ 建 book 行（键集＝裁定件 §1.1；审计三键服务端写，客户端不可递）。 */
   const at = new Date(seconds * 1000).toISOString()
+  /* **同批写 `author_name`（作者写入路径修复单｜写点 4）**：`author_person_id` 非空（本单必填）
+     ⇒ 本批经取名单点 `ops.authorTextOf` 取该人展示名落 `author_name`；**取不到名 ⇒ 不写该键**
+     （绝不空串）。**守卫**：`typeof ops.authorTextOf === 'function'` —— 无此能力 ⇒ 同样不写该键。
+     **只经导出面**：本文件**不得** `require('./authorText.js')`（`verify-books` 的 `loadBooksVariant`
+     只重写 `config.js` / `ops.js` 两条 require，换路径会让它 MODULE_NOT_FOUND 假崩）。
+     取名 best-effort：失败只表现为「不写该键」，绝不放大成整单失败（本文件无日志点 ⇒ 静默）。 */
+  const authorNameRes =
+    typeof ops.authorTextOf === 'function'
+      ? await ops.authorTextOf(authorPersonId, { hint: personRow, existingText: '' })
+      : null
+  /* **同写行（静态探针判据，恰一行）**：取到名 ⇒ 写展示名；取不到 / 无此能力 ⇒ 不写该键。 */
+  const authorNameWrite =
+    authorNameRes !== null && authorNameRes.ok === true && text(authorNameRes.name) !== ''
+      ? { author_name: text(authorNameRes.name) }
+      : {}
   const doc = {
     id: bookId,
     name,
@@ -582,6 +597,7 @@ async function createBook(payload, identity, context) {
     cip,
     publisher,
     author_person_id: authorPersonId,
+    ...authorNameWrite,
     first_publish_year: firstPublishYear,
     created_by: text(identity && identity.uid),
     created_at: at,
@@ -1109,6 +1125,22 @@ async function updateBook(payload, identity, context) {
       )
     }
     patch.author_person_id = personIdOfRow
+    /* **同批写 `author_name`（作者写入路径修复单｜写点 5）**：**只在作者人号变更时**（本门命中
+       ⇒ `patch` 带 `author_person_id`）同批写；经取名单点 `ops.authorTextOf` 取该人展示名，
+       **取不到名 ⇒ 不写该键**（绝不空串）。**守卫**：`typeof ops.authorTextOf === 'function'`
+       —— 无此能力 ⇒ 同样不写该键；**不得** `require('./authorText.js')`（`verify-books` 的
+       `loadBooksVariant` 只重写 `config.js` / `ops.js` 两条 require）。取名 best-effort：
+       失败只表现为「不写该键」，绝不放大成本次修改失败（本文件无日志点 ⇒ 静默）。 */
+    const authorNameRes =
+      typeof ops.authorTextOf === 'function'
+        ? await ops.authorTextOf(personIdOfRow, { hint: personRow, existingText: '' })
+        : null
+    /* **同写行（静态探针判据，恰一行）**：取到名 ⇒ 写 `author_name`；取不到 / 无此能力 ⇒ 不写该键。 */
+    const authorNameWrite =
+      authorNameRes !== null && authorNameRes.ok === true && text(authorNameRes.name) !== ''
+        ? { author_name: text(authorNameRes.name) }
+        : {}
+    Object.assign(patch, authorNameWrite)
   }
   const changedKeys = Object.keys(patch)
   /* ⑧ 空 `patch` ＝ 无改动（**零写**）：直接回 `listBooks` 同形投影（不报错、不写行）。 */
