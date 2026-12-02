@@ -10,9 +10,12 @@
  * （**不折 0**、不四捨五入）。
  */
 
-/** 名詞 → 項級鉤子（**封閉恰九值**；單點映射，不入 `[data-admin-action]` 族）。
+/**
+ * 名詞 → 項級鉤子（**封閉恰九值**；單點映射，不入 `[data-admin-action]` 族）。
  *  `印譜影像` 是 `/books` 第二項的**上屏別名**（全站繁體紅線 ⇒ 「印谱影像」→「印譜影像」），
- *  與 `影像` 共用同一鉤子 `images`（同源 `catalogStats().images`、QA 同鉤可定位）—— 別名不增第九值。 */
+ *  與 `影像` 共用同一鉤子 `images`（同源 `catalogStats().images`、QA 同鉤可定位）—— 別名不增第九值。
+ *  `分期`（2026-12-02 S3，`/persons` 第三項由「朝代」改「**分期**」＝派生分期桶去重數）沿用同一
+ *  鉤子值 `dynasties` ⇒ **鉤子取值面九值一字不改**，只換名詞（`朝代` 無其它消費方）。 */
 export const ITEM_HOOKS = Object.freeze({
   璽印: 'seals',
   印面: 'faces',
@@ -21,7 +24,7 @@ export const ITEM_HOOKS = Object.freeze({
   印譜影像: 'images',
   印人: 'persons',
   作品: 'works',
-  朝代: 'dynasties',
+  分期: 'dynasties',
   印譜: 'books',
   梓行: 'publishers'
 })

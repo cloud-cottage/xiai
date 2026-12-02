@@ -12,12 +12,18 @@
  *   · 分組列表（無搜索）＝ `buildPersonIndex` ＋ `groupPersonsByInitial`；
  *   · 搜索態 ＝ 扁平相關度列表（`searchPersons`）⇒ **隱藏組頭與索引條**，空態文案繁體。
  *
- * 行內容（缺字段整段省略）：「姓名 · 生卒 · 朝代 · 字X · 號Y · 齋Z」；**別號不上主行**
+ * 行內容（缺字段整段省略）：「姓名 · 生卒 · 分期徽標 · 字X · 號Y · 齋Z」；**別號不上主行**
  * （只入檢索面，見 `personSearch.js` 的 `biehao_text` token 口徑）。
  * 行點擊 ⇒ `/persons/:code`（路由 `personDetail`）。
  *
- * 朝代篩選**按庫內實際值**生成（`清 / 明 / 民國 / 現代 / 待考（空）`，其餘庫內值照實追加；
- * 全員皆無朝代 ⇒ 整個篩選器不渲染）。
+ * **S3（2026-12-02）：行內原「朝代」位改派生分期徽標**（`成于清中叶` / `生于清末`）——
+ * 派生真源單點 `utils/periodFromYear.js`（`mature_year` 能派出分期 ⇒ 用它，否則 `birth_year`；
+ * 皆無 ⇒ `''` ⇒ 該片不渲染，**不再用「待考」**），本視圖**零「朝代」字段讀取**
+ * （自證：除鉤子名 `data-roster-dynasty` 與注釋外零命中）。
+ *
+ * 篩選器**文案仍叫「朝代」**（`全部朝代`、鉤子 `data-roster-dynasty` 保留原名），但選項集合
+ * ＝**派生分期桶**（`PERIOD_RANGES` 的 `name`，只列有人的桶、每項帶人數）；全員皆派生不出
+ * ⇒ 整個篩選器不渲染。
  *
  * 保留既有約定：`[data-person-roster]` 容器；`[data-collect-action]` 恰一處。
  * 提案入口（2026-11-14 裁定；**2026-12-01 變體 B**：常駐位由控制條改到 **h1 行右端**
@@ -37,6 +43,9 @@ import PersonProposalDialog from '../components/PersonProposalDialog.vue'
 import { publishHeaderStats, clearHeaderStats, isHeaderStatsCacheFresh } from '../services/headerStats.js'
 /* 「僅基礎信息」徽标：判定**单点**在 `personCards.isBasicInfoOnlyCard`（详情页同一函数）。 */
 import { isBasicInfoOnlyCard } from '../services/personCards.js'
+/* **派生分期（單點真源）**：`utils/periodFromYear.js` —— 年段表 `PERIOD_RANGES` 與判年
+   （`periodLabel` / `maturePeriodLabel` / `birthPeriodLabel`）都在那一處，**本視圖不另寫判年**。 */
+import { PERIOD_RANGES, periodLabel, maturePeriodLabel, birthPeriodLabel } from '../utils/periodFromYear.js'
 import {
   buildPersonIndex,
   searchPersons,
@@ -112,8 +121,27 @@ function lifeOf(row) {
   return birth || death
 }
 
-function dynastyOf(row) {
-  return textOf(row && row.dynasty)
+/**
+ * 行的派生分期**桶名**（篩選 / 聚合 / 統計用；**不帶前綴**）。
+ * 取值鏈與徽標文案**同一條**：`mature_year` 能派出分期 ⇒ 用它的分期，否則 `birth_year` 的分期；
+ * 兩者皆無（`0` / `null` 都算無）⇒ `''`（**不再用「待考」**）。判年單點在 `periodFromYear.js`。
+ * @param {object} row 名錄行
+ * @returns {string} 如 `清中叶`；派生不出 ⇒ `''`
+ */
+function periodNameOf(row) {
+  if (!row || typeof row !== 'object') return ''
+  return periodLabel(row.mature_year) || periodLabel(row.birth_year)
+}
+
+/**
+ * 行內**派生分期徽標**文案（上屏；與 `periodNameOf` 同鏈，只換真源給的前綴
+ * `成于…` / `生于…`）：派生不出 ⇒ `''` ⇒ 該片**整片不渲染**。
+ * @param {object} row 名錄行
+ * @returns {string} 如 `成于清中叶`；派生不出 ⇒ `''`
+ */
+function periodOf(row) {
+  if (!row || typeof row !== 'object') return ''
+  return maturePeriodLabel(row.mature_year) || birthPeriodLabel(row.birth_year)
 }
 
 /* 新口徑單值欄位（遷移後真源）優先；舊數組僅在真源缺失時兜底（遷移未覆蓋的行仍能顯示）。 */
@@ -132,43 +160,37 @@ function zhaihaoOf(row) {
 /* ------------------------------ 檢索 / 篩選 ------------------------------ */
 
 const query = ref('')
-const dynastyPick = ref('')
+/* 篩選選項值 ＝ **派生分期桶名**（鉤子 `data-roster-dynasty` 與「朝代」文案保留原名）。 */
+const periodPick = ref('')
 const searching = computed(() => textOf(query.value) !== '')
 
-/* **篩選是否生效**（搜索詞非空 **或** 朝代已選）：決定 note（唯一「命中」落點）要不要渲染。
+/* **篩選是否生效**（搜索詞非空 **或** 分期已選）：決定 note（唯一「命中」落點）要不要渲染。
    panel 計數位恒只顯「共 N 位」⇒ 同屏「命中」恒恰一處（常態 0）。 */
-const filtering = computed(() => searching.value || textOf(dynastyPick.value) !== '')
+const filtering = computed(() => searching.value || textOf(periodPick.value) !== '')
 
-/** 朝代選項（按庫內實際值；全員皆無朝代 ⇒ 空數組 ⇒ 篩選器不渲染）。 */
-const DYNASTY_ORDER = ['清', '明', '民國', '現代']
-const EMPTY_DYNASTY = '待考'
-
-const dynastyOptions = computed(() => {
+/**
+ * 朝代篩選選項（**文案仍叫「朝代」**；`{value,label}` 形狀與模板逐字不變）。
+ * 選項集合 ＝ **派生分期桶**：按 `PERIOD_RANGES` 年份序只列**有人**的桶，`value` ＝桶名、
+ * `label` 帶人數（如 `清中叶 52 人`）；全員皆派生不出 ⇒ 空數組 ⇒ 整個篩選器不渲染。
+ */
+const periodOptions = computed(() => {
   const counts = new Map()
   for (const row of rosterRows.value) {
-    const key = dynastyOf(row) || EMPTY_DYNASTY
-    counts.set(key, (counts.get(key) || 0) + 1)
+    const name = periodNameOf(row)
+    if (name) counts.set(name, (counts.get(name) || 0) + 1)
   }
-  const hasReal = [...counts.keys()].some((key) => key !== EMPTY_DYNASTY)
-  if (!hasReal) return []
-  const ordered = DYNASTY_ORDER.filter((key) => counts.has(key))
-  const rest = [...counts.keys()]
-    .filter((key) => !DYNASTY_ORDER.includes(key) && key !== EMPTY_DYNASTY)
-    .sort((a, b) => a.localeCompare(b, 'zh-Hant'))
-  const keys = [...ordered, ...rest]
-  if (counts.has(EMPTY_DYNASTY)) keys.push(EMPTY_DYNASTY)
-  return keys.map((key) => ({
-    value: key,
-    label: `${key}　${counts.get(key)} 人`
+  if (!counts.size) return []
+  return PERIOD_RANGES.filter((range) => counts.has(range.name)).map((range) => ({
+    value: range.name,
+    label: `${range.name} ${counts.get(range.name)} 人`
   }))
 })
 
-/** 朝代篩選後的行（`待考` ＝ 朝代為空的行）。 */
+/** 朝代篩選後的行（按**派生分期桶名**匹配；派生不出的行不進任何桶）。 */
 const baseRows = computed(() => {
-  const pick = textOf(dynastyPick.value)
+  const pick = textOf(periodPick.value)
   if (!pick) return rosterRows.value
-  if (pick === EMPTY_DYNASTY) return rosterRows.value.filter((row) => !dynastyOf(row))
-  return rosterRows.value.filter((row) => dynastyOf(row) === pick)
+  return rosterRows.value.filter((row) => periodNameOf(row) === pick)
 })
 
 /** 候選側歸一索引（一次性預計算；算法真源見 `services/personSearch.js`）。 */
@@ -209,8 +231,8 @@ const cards = computed(() => {
       name,
       nameParts: markParts(name, keyword),
       life: lifeOf(row),
-      dynasty: dynastyOf(row) || EMPTY_DYNASTY,
-      unknownDynasty: dynastyOf(row) === '',
+      /* 派生分期徽標（`periodOf` 單點；派生不出 ⇒ `''` ⇒ 行內該片不渲染）。 */
+      period: periodOf(row),
       courtesy: courtesyOf(row),
       art: artOf(row),
       zhaihao: zhaihaoOf(row),
@@ -321,25 +343,26 @@ const visibleLabel = computed(() => (loading.value ? '—' : String(visibleRows.
 const statsWorks = ref(null)
 
 /**
- * 統計行三項（`PageStats` 的 `items`，每項恰三鍵、順序固定 ＝ 印人 → **作品** → 朝代）。
- *   · `印人` ＝ roster 行數、`朝代` ＝ 非空 `dynasty` **去重**值數 —— **本地推導、零新增請求**；
+ * 統計行三項（`PageStats` 的 `items`，每項恰三鍵、順序固定 ＝ 印人 → **作品** → **分期**）。
+ *   · `印人` ＝ roster 行數、`分期` ＝ **非空派生分期的去重桶數**（`periodNameOf` 去重；
+ *     `0` / `null` / 表外皆派生不出 ⇒ 不計入）—— **本地推導、零新增請求**；
  *     `印人` 與頁頭「收錄 N 位印人」**同源同數**（同用 `loading` 佔位：水合期皆 `—`，守 `AC-771`）；
  *   · 水合期（`loading`）**三項一律 `null` ⇒ 皆顯 `—`**（不得顯 `0`）。
  */
 const statsItems = computed(() => {
   const pending = loading.value
   const rows = rosterRows.value
-  const dynasties = new Set()
+  const periods = new Set()
   if (!pending) {
     for (const row of rows) {
-      const dynasty = dynastyOf(row)
-      if (dynasty) dynasties.add(dynasty) /* 空串 / 缺鍵不計入、去重生效。 */
+      const name = periodNameOf(row)
+      if (name) periods.add(name) /* 派生不出（空串 / 缺鍵）不計入、去重生效。 */
     }
   }
   return [
     { label: '印人', value: pending ? null : rows.length, unit: '位' },
     { label: '作品', value: pending ? null : statsWorks.value, unit: '枚' },
-    { label: '朝代', value: pending ? null : dynasties.size, unit: '個' }
+    { label: '分期', value: pending ? null : periods.size, unit: '個' }
   ]
 })
 
@@ -359,7 +382,7 @@ watch(
 onBeforeUnmount(() => clearHeaderStats('persons'))
 
 const emptyTitle = computed(() => {
-  if (searching.value || textOf(dynastyPick.value)) return '查無所獲'
+  if (searching.value || textOf(periodPick.value)) return '查無所獲'
   if (loading.value) return '正在讀取印人資料'
   if (unavailable.value) return '印人資料暫時無法讀取'
   return '名錄暫無資料'
@@ -369,7 +392,7 @@ const emptyBody = computed(() => {
   if (loading.value) return '雲端印人資料載入中，就緒後會自動顯示，無需手動刷新。'
   if (unavailable.value) return '雲端資料暫時未能讀取（目前顯示的是本機資料），請稍後重新整理本頁。'
   if (searching.value) return '姓名、字、號、齋號皆可檢索，簡體繁體互通；可試：趙之謙 · 悲盦 · 二金蜨堂。'
-  if (textOf(dynastyPick.value)) return '此朝代暫無收錄，可切回「全部朝代」瀏覽。'
+  if (textOf(periodPick.value)) return '此朝代暫無收錄，可切回「全部朝代」瀏覽。'
   return '印家名錄暫時留空，稍後補充。'
 })
 </script>
@@ -412,10 +435,12 @@ const emptyBody = computed(() => {
           >
           <button v-if="query" class="roster__clear" type="button" aria-label="清除" @click="query = ''">×</button>
         </label>
-        <label v-if="dynastyOptions.length" class="roster__filter">
-          <select v-model="dynastyPick" class="roster__select" data-roster-dynasty aria-label="朝代篩選">
+        <!-- 朝代篩選：**文案仍叫「朝代」**、鉤子 `data-roster-dynasty` 保留原名；
+             選項集合 ＝ 派生分期桶（`periodOptions`，只列有人的桶、label 帶人數）。 -->
+        <label v-if="periodOptions.length" class="roster__filter">
+          <select v-model="periodPick" class="roster__select" data-roster-dynasty aria-label="朝代篩選">
             <option value="">全部朝代</option>
-            <option v-for="option in dynastyOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            <option v-for="option in periodOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
         </label>
         <!-- 計數（右端）：恆顯**總量** `共 N 位`（`data-roster-total` 換宿主到此）。
@@ -444,7 +469,7 @@ const emptyBody = computed(() => {
       <!-- note ＝ **唯一**「命中 M 位」落點（panel 計數位恒只顯「共 N 位」）：
            搜索態保留現句；朝代態（非搜索）顯「朝代：X · 命中 M 位」；
            兩態皆未生效 ⇒ 整段不渲染、`data-roster-count` 隨段 DOM 0。 -->
-      <p v-if="filtering" class="roster__note" data-roster-note><template v-if="searching">檢索「<b>{{ query }}</b>」<span class="roster__dot">·</span></template><template v-else>朝代：{{ dynastyPick }} · </template>命中 <span class="roster__count" data-roster-count><b>{{ visibleLabel }}</b> 位</span><template v-if="searching"><span class="roster__dot">·</span>依相關度排序</template></p>
+      <p v-if="filtering" class="roster__note" data-roster-note><template v-if="searching">檢索「<b>{{ query }}</b>」<span class="roster__dot">·</span></template><template v-else>朝代：{{ periodPick }} · </template>命中 <span class="roster__count" data-roster-count><b>{{ visibleLabel }}</b> 位</span><template v-if="searching"><span class="roster__dot">·</span>依相關度排序</template></p>
       <div class="panel__body roster__body" data-person-roster>
         <div v-if="!visibleRows.length" class="roster__empty" data-roster-empty>
           <p class="roster__empty-title">{{ emptyTitle }}</p>
@@ -458,7 +483,7 @@ const emptyBody = computed(() => {
               <span class="roster__gcount">{{ entry.count }} 位</span>
               <span class="roster__rule"></span>
             </div>
-            <!-- 行：姓名 · 生卒 · 朝代 · 字 · 號 · 齋（缺字段省略；別號不上主行）。 -->
+            <!-- 行：姓名 · 生卒 · 分期徽標 · 字 · 號 · 齋（缺字段省略；別號不上主行）。 -->
             <button
               v-else
               class="roster__row"
@@ -483,7 +508,8 @@ const emptyBody = computed(() => {
                   >僅基礎信息</span>
                 </span>
                 <span class="roster__meta">
-                  <span class="roster__dyn" :class="{ 'roster__dyn--na': entry.card.unknownDynasty }">{{ entry.card.dynasty }}</span>
+                  <!-- 派生分期徽標（原朝代位）：`periodOf` 單點派生；派生不出 ⇒ `v-if` 假 ⇒ 整片不渲染。 -->
+                  <span v-if="entry.card.period" class="roster__dyn">{{ entry.card.period }}</span>
                   <span v-if="entry.card.courtesy" class="roster__seg"><span class="roster__k">字</span>{{ entry.card.courtesy }}</span>
                   <span v-if="entry.card.art" class="roster__seg"><span class="roster__k">號</span>{{ entry.card.art }}</span>
                   <span v-if="entry.card.zhaihao" class="roster__seg"><span class="roster__k">齋</span>{{ entry.card.zhaihao }}</span>
@@ -851,11 +877,6 @@ const emptyBody = computed(() => {
   font-size: var(--t-xs);
   letter-spacing: 0.06em;
   text-align: center;
-}
-
-.roster__dyn--na {
-  border-style: dashed;
-  color: var(--c-text-muted);
 }
 
 .roster__seg {
