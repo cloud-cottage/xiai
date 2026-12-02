@@ -25,8 +25,10 @@
  *      `normalizePersonDetail` / `localPersonDetailOf` 两处投影含 `mature_year`；
  *      提案服务层载荷转发 `mature_year`。
  *   E  **视图与两表单接线（④ ＋ 派单 3 / 4）**：`data-person-mature-period` 恰 1 处且与
- *      `data-person-birth-dynasty` 是**两个不同钩子**；`dt` 文案 / `v-if` 门 / 计算属性 /
- *      徽标样式**共用**（`.person__mature-period` 零独立样式块）；管理员输入五件套与保存前
+ *      `data-person-birth-dynasty` 是**两个不同钩子**（各挂自己的 `<span>`）；
+ *      **本单更新**：`dt` 成熟年代已退场（0 处）、徽标行落在 `person__periods` 内且源序在
+ *      生年徽标之后、「CBDB 編號」之前；`v-if` 门 / 计算属性在场；徽标样式**共用**
+ *      （`.person__period-badge` 单段、模板 2 处，零第二份 CSS）；管理员输入五件套与保存前
  *      校验、提案输入与提交前校验均在场且**校验排在请求之前**。
  *   F  **负对照（⑤，内存变异、不写被测件）**：把表里清末的 `to` 改一位（1911 → 1910）⇒
  *      `maturePeriodLabel(1911)` 由 `成于清末` 翻 `''`；把 `MATURE_PREFIX` 改一个字 ⇒ 文案翻假。
@@ -83,7 +85,7 @@ function sliceBetween(src, start, endMark) {
 /* ---------------------------------------- 期望表（与生年套件同一份 19 桶名，逐字钉住） */
 const EXPECTED_NAMES = [
   '唐初', '唐中叶', '唐末', '五代', '宋初', '宋中叶', '宋末', '元初', '元末',
-  '明初', '明中叶', '明末', '清初', '清中叶', '清末', '民国', '文革前', '文革', '当代'
+  '明初', '明中叶', '明末', '清初', '清中叶', '清末', '民國', '文革前', '文革', '当代'
 ]
 
 /* ------------------------------------------------------- A 前缀与同表（不另建表） */
@@ -211,21 +213,22 @@ check(
   { distinct: true, matureSpan: 1, birthSpan: 1 },
   {
     distinct: MATURE_HOOK !== BIRTH_HOOK && VIEW_SRC.indexOf(MATURE_HOOK) !== VIEW_SRC.indexOf(BIRTH_HOOK),
-    matureSpan: (VIEW_SRC.match(/<span class="person__mature-period"/g) || []).length,
-    birthSpan: (VIEW_SRC.match(/<span class="person__birth-dynasty"/g) || []).length
+    matureSpan: (VIEW_SRC.match(/<span[^>]*data-person-mature-period/g) || []).length,
+    birthSpan: (VIEW_SRC.match(/<span[^>]*data-person-birth-dynasty/g) || []).length
   }
 )
 check(
   'E4',
-  '页首事实项：`dt` 成熟年代恰 1 处，且排在「生年」之后、「CBDB 編號」之前（源序）',
-  [1, true],
+  '页首：`dt` 成熟年代已退场（0 处），徽标仍在 `person__periods` 行内、排在生年徽标之后、「CBDB 編號」之前（源序）',
+  [0, true],
   [
     (VIEW_SRC.match(/<dt>成熟年代<\/dt>/g) || []).length,
     (() => {
+      const periods = VIEW_SRC.indexOf('data-person-periods')
       const birth = VIEW_SRC.indexOf(BIRTH_HOOK)
       const mature = VIEW_SRC.indexOf(MATURE_HOOK)
       const cbdb = VIEW_SRC.indexOf('data-person-cbdb')
-      return birth > -1 && birth < mature && mature < cbdb
+      return periods > -1 && periods < birth && birth < mature && mature < cbdb
     })()
   ]
 )
@@ -238,12 +241,12 @@ check(
 )
 check(
   'E7',
-  '徽标样式**复用**：`.person__mature-period` 零独立样式块，与 `.person__birth-dynasty` 同一段选择器清单',
-  { ownBlocks: 0, shared: true, birthBlocks: 1 },
+  '徽标样式**复用**：两枚徽标共用 `.person__period-badge` 同一段声明（样式单段、模板 2 处，零第二份 CSS）',
+  { ownBlocks: 0, badgeBlocks: 1, badgeSpans: 2 },
   {
     ownBlocks: (VIEW_SRC.match(/^\.person__mature-period \{/gm) || []).length,
-    shared: /\.person__mature-period,\s*\n\.person__birth-dynasty \{/.test(VIEW_SRC),
-    birthBlocks: (VIEW_SRC.match(/^\.person__birth-dynasty \{/gm) || []).length
+    badgeBlocks: (VIEW_SRC.match(/^\.person__period-badge \{/gm) || []).length,
+    badgeSpans: (VIEW_SRC.match(/class="person__period-badge"/g) || []).length
   }
 )
 check(

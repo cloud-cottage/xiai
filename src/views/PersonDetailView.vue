@@ -2,8 +2,9 @@
 /**
  * 印人詳情（`/persons/:code`）—— 接名錄頁 vA 的行點擊。
  * ============================================================================
- * 版面：返回鏈（回 `/persons`）→ 頁首（姓名 ＋ 生卒 ＋ 籍貫 ＋ 朝代 ＋ 生年分期 ＋ CBDB 編號）
- *      → 屬性區塊（字 / 別字 / 號 / 齋號 / 別署齋號 / 別號）→ 小傳。
+ * 版面：返回鏈（回 `/persons`）→ 頁首（姓名 ＋ 生卒 · 籍貫 ＋ 分期徽標行 ＋
+ *      姓名拆分「姓 / 名」· CBDB 編號 · 印人編號）→ 屬性區塊（字 / 別字 / 號 / 齋號 /
+ *      別署齋號 / 別號）→ 小傳。
  *
  * 硬口徑（逐條，與名錄頁同一套）：
  *   · **數據面 ＝ CARD 主庫**（本單切換）：`services/personCards.js::loadPersonDetail(code)` ——
@@ -13,7 +14,10 @@
  *     `zhaihao` / `zhaihao_alts` / `biehao_text` / `biography`）。
  *     簡體副字段 `native_place_chs` / `biography_chs` **一律不上屏**；
  *     舊三數組（`courtesy_names` / `art_names` / `alias_names`）**不上屏**（僅供檢索兼容）。
- *   · **缺值整塊不渲染**（不是渲染空佔位）；`dynasty` 為空 ⇒ 展示「待考」。
+ *   · **缺值整塊不渲染**（不是渲染空佔位）：分期徽標行、「姓」/「名」、CBDB 編號、印人編號
+ *     缺值一律整項省略（不顯空 `dd`、不顯「—」）。
+ *   · **頁首不再展示朝代**（本單：「朝代」`dt` ＋ 對應的 `dd` 鈎子整項退場，頁首零命中）；
+ *     `person.dynasty` / `unknownDynasty` 視圖模型**一行未動**，`person.dynasty` 為空仍取「待考」。
  *   · `biehao_text` 按行展示（全角 `／` 原樣保留），含 `#待核` 核校標記的行**整行剔除** ——
  *     口徑與名錄頁同源：`services/personSearch.js::biehaoLinesOf`。
  *   · 查不到 `code` ⇒ 可讀空態（「查無此印人」＋ 返回名錄鏈），**不白屏、不重定向**；
@@ -23,7 +27,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { persons, seals } from '../services/index.js'
-import { loadPersonDetail, isBasicInfoOnlyCard } from '../services/personCards.js'
+import { loadPersonDetail, isBasicInfoOnlyCard, personFamilyNameOf, personGivenNameOf } from '../services/personCards.js'
 import { biehaoLinesOf } from '../services/personSearch.js'
 /* 管理員入口文案（身份詞**單點**取字 `data/roleLabels.js`；本頁零硬編碼身份詞）。 */
 import { ADMIN_LABEL } from '../data/roleLabels.js'
@@ -164,6 +168,11 @@ const person = computed(() => {
     nativePlace: textOf(item.native_place),
     dynasty: textOf(item.dynasty) || '待考',
     unknownDynasty: textOf(item.dynasty) === '',
+    /* 姓 / 名（**取值链单点** `services/personCards.js::personFamilyNameOf` /
+       `personGivenNameOf`：繁体面 `*_cht` 优先、缺 ⇒ 空串 ⇒ 模板整項不渲染）。
+       **不从 `name` 硬拆**（复姓 / 单名会拆错）；`person.dynasty` 一行未动。 */
+    family: personFamilyNameOf(item),
+    given: personGivenNameOf(item),
     cbdbId: textOf(item.cbdb_id),
     courtesy: textOf(item.courtesy_name) || firstOf(item.courtesy_names),
     courtesyAlts: valuesOf(item.courtesy_alt_names),
@@ -195,6 +204,13 @@ const birthPeriod = computed(() => birthPeriodLabel(row.value && row.value.birth
    与生年**同一张年段表、仅换前缀「成于」**）：
    缺值 / 表外 ⇒ 空串 ⇒ 模板 `v-if` 整塊不渲染；**不碰 `person.dynasty`**。 */
 const maturePeriod = computed(() => maturePeriodLabel(row.value && row.value.mature_year))
+/* 成熟徽标 hover 提示用的**原始年份**（`mature_year` 原样上屏：数字 / 字符串皆 `String()` 直取，
+   **不派生、不加前缀、不套年段表** —— 提示文案「成熟年代 <年>」在模板 `:title` 单点拼）。
+   缺值 ⇒ 空串；徽标本身有 `v-if="maturePeriod"` 门 ⇒ 无成熟年代时整枚不渲染、更无提示。 */
+const matureYearRaw = computed(() => {
+  const value = row.value ? row.value.mature_year : null
+  return value === null || value === undefined ? '' : String(value)
+})
 /* 「僅基礎信息」提示：判定**单点**在 `services/personCards.js::isBasicInfoOnlyCard`
    （名录页同一函数）；本页只喂**原始详情行**（10 键全空 ⇒ 只余姓名 / 朝代）。 */
 const basicInfoOnly = computed(() => (row.value ? isBasicInfoOnlyCard(row.value) : false))
@@ -385,23 +401,32 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
           <span v-if="person.life && person.nativePlace" class="person__dot">·</span>
           <span v-if="person.nativePlace" data-person-native>{{ person.nativePlace }}</span>
         </p>
-        <dl class="person__facts">
-          <div class="person__fact">
-            <dt>朝代</dt>
-            <dd :class="{ 'person__na': person.unknownDynasty }" data-person-dynasty>{{ person.dynasty }}</dd>
+        <!-- 分期徽標一行（本單）：原「生年」「成熟年代」兩個 `dt` 退場 ⇒ 徽標自己成行，
+             放在 `person__sub`（生卒 · 籍貫）之後、`person__facts` 之前。
+             兩者皆缺 ⇒ `v-if` 恆假 ⇒ **整行不渲染**；只有一者 ⇒ 只渲染那一枚。 -->
+        <div v-if="birthPeriod || maturePeriod" class="person__periods" data-person-periods>
+          <span v-if="birthPeriod" class="person__period-badge" data-person-birth-dynasty>{{ birthPeriod }}</span>
+          <!-- 成熟徽標 hover 提示走**原生 `title`**（零自建浮層 ⇒ 移動端 / 鍵盤都不會掉）；
+               年份取**原始** `mature_year`（`matureYearRaw`，非派生文案）；字符串年份原樣上屏。 -->
+          <span
+            v-if="maturePeriod"
+            class="person__period-badge"
+            data-person-mature-period
+            :title="`成熟年代 ${matureYearRaw}`"
+          >{{ maturePeriod }}</span>
+        </div>
+        <!-- 頁首事實項（本單）：「朝代」**整項退場**（連 `dt` 與對應的 `dd` 鈎子一起，頁首零命中）；
+             「姓 / 名」新增在最前（取值鏈單點 `personCards.js::personFamilyNameOf` /
+             `personGivenNameOf`：繁體面優先、缺值**整項不渲染**，不顯空 `dd`、不顯「—」）。
+             四項皆缺 ⇒ `v-if` 恆假 ⇒ **整個 `dl` 不渲染**（不留空盒留白）。 -->
+        <dl v-if="person.family || person.given || person.cbdbId || person.code" class="person__facts">
+          <div v-if="person.family" class="person__fact">
+            <dt>姓</dt>
+            <dd data-person-family>{{ person.family }}</dd>
           </div>
-          <!-- 生年分期（**由 `birth_year` 派生**，文案單點 `utils/periodFromYear.js`）：
-               缺值 / 表外 ⇒ `v-if` 恆假 ⇒ **整塊不渲染**（不是渲染空佔位）。 -->
-          <div v-if="birthPeriod" class="person__fact">
-            <dt>生年</dt>
-            <dd><span class="person__birth-dynasty" data-person-birth-dynasty>{{ birthPeriod }}</span></dd>
-          </div>
-          <!-- 成熟年代（**由 `mature_year` 派生**，文案單點 `utils/periodFromYear.js::maturePeriodLabel`，
-               與生年同一張年段表、僅換前綴）：缺值 / 表外 ⇒ `v-if` 恆假 ⇒ **整塊不渲染**；
-               徽標樣式**複用** `.person__birth-dynasty` 那一段（選擇器清單共用，不拷第二份 CSS）。 -->
-          <div v-if="maturePeriod" class="person__fact">
-            <dt>成熟年代</dt>
-            <dd><span class="person__mature-period" data-person-mature-period>{{ maturePeriod }}</span></dd>
+          <div v-if="person.given" class="person__fact">
+            <dt>名</dt>
+            <dd data-person-given>{{ person.given }}</dd>
           </div>
           <div v-if="person.cbdbId" class="person__fact">
             <dt>CBDB 編號</dt>
@@ -726,10 +751,20 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   color: var(--c-text-muted);
 }
 
-/* 生年 / 成熟年代分期徽標（淡色小底：圓角 ＋ 弱化前景；**色值 / 字號全走既有 token，零新色值**）。
-   两个类**共用同一段声明**（选择器清单，`.person__mature-period` 不另立第二份 CSS）。 */
-.person__mature-period,
-.person__birth-dynasty {
+/* 分期徽標一行（生年 / 成熟年代；原「生年」「成熟年代」兩個 `dt` 已退場 ⇒ 徽標自己成行）：
+   一行 flex，`gap` 走 `--s-2`、`margin-top` 對齊頁首既有節奏（與 `person__facts` 同 `--s-3`）。 */
+.person__periods {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+
+/* 分期徽標（淡色小底：圓角 ＋ 弱化前景；**色值 / 字號全走既有 token，零新色值**）。
+   生年 / 成熟年代**共用同一段声明**（一个 `.person__period-badge` 类、两枚徽标，
+   **不另立第二份 CSS**）。 */
+.person__period-badge {
   display: inline-block;
   padding: 1px var(--s-2);
   border: 1px solid var(--c-line);
@@ -738,6 +773,12 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   color: var(--c-text-muted);
   font-size: var(--t-xs);
   letter-spacing: 0.04em;
+}
+
+/* 带原生 `title` 提示的徽標（成熟年代）⇒ 光標 `help`（轻量 hover 反馈，零浮層 JS）。
+   选择器走 `[title]` 属性在场、**不引钩子名** ⇒ 钩子在视图源里仍只出现 1 处。 */
+.person__period-badge[title] {
+  cursor: help;
 }
 
 /* ------------------------------ 屬性區塊 ------------------------------ */

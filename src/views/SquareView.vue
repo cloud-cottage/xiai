@@ -20,7 +20,10 @@ import { publishHeaderStats, clearHeaderStats, isHeaderStatsCacheFresh } from '.
    編碼入口已上收**頁頭單框雙態搜索**（`HeaderSearch`）—— 本頁只按 `route.query.code` 精確查，
    不再另設獨立 OTP 控件（全站唯一入口，任何頁面可用、鏈接可分享）。 */
 import { findSealByCode } from '../services/seals.js'
-import { seals, corrections, points, imageFaces, sealCards, personCards } from '../services/index.js'
+import { seals, corrections, points, imageFaces, sealCards, personCards, persons } from '../services/index.js'
+/* **印人命中條（本單）**：檢索算法真源 ＝ `personSearch.js`（`buildPersonIndex` /
+   `searchPersons`，與 `/persons` 名錄、印面作者選人控件共用同一份）——**不另立第二套搜索**。 */
+import { buildPersonIndex, searchPersons } from '../services/personSearch.js'
 import { DYNASTY_OPTIONS, FACE_CONTENT_OPTIONS, FACE_STYLE_OPTIONS, SEAL_CLASS_OPTIONS } from '../data/seed.js'
 import { isLoggedIn } from '../data/session.js'
 import { saveLocalBinary } from '../utils/file.js'
@@ -54,6 +57,93 @@ const imageModeOn = computed(() => typeof route.query.view === 'string' && route
 const imageView = computed(() => imageModeOn.value && keyword.value !== '')
 /** 開關渲染判據（裁定件 ②：僅在帶非空關鍵詞時出現）。 */
 const showImageToggle = computed(() => keyword.value !== '')
+
+/* ============================================================================
+   **印人命中條（本單）**
+   ---------------------------------------------------------------------------- · 關鍵詞非空時，用**已有人物索引**算出「姓名相符」的印人：
+       行集 ＝ 名録讀面 `persons.listPersons()`（本地 thin 行 ＋ CARD 屬性合併，與
+       `/persons` 印家匯徵**同源**）；檢索算法真源 ＝ `services/personSearch.js`
+       （`buildPersonIndex` ＋ `searchPersons`）—— **不另立第二套搜索、零新增網絡請求**
+       （人物索引 `personCards.loadPersonIndex()` 進頁首屏已預熱，進程內單例）。
+   · **索引未就緒 / 載入失敗 ⇒ 靜默零渲染**（不報錯、不影響印章結果）；關鍵詞空 /
+     無命中 ⇒ 同樣**零 DOM**（`v-if` 判據，不是 CSS 隱藏 / `disabled`）。
+   · 顯示面：`姓名（生卒 · 朝代）`，缺值整段省略（不留空括號 / 雙點）；最多 3 位，
+     超出 ⇒ 「共 N 位，查看全部」。鉤子：容器 `data-square-person-hits`、每條
+     `data-square-person-hit="<code>"`、鏈接 `data-square-person-hit-link`。
+   ============================================================================ */
+/** 一條最多列 3 位；超出 ⇒ 「共 N 位，查看全部」。 */
+const PERSON_HIT_LIMIT = 3
+
+/** 單值取文本（`null` / `undefined` ⇒ `''`；其餘 trim）。 */
+function personHitText(value) {
+  return value === null || value === undefined ? '' : String(value).trim()
+}
+
+/** 顯示名（**單點** `persons.personName`＝數據層 `personDisplayName` 投影；不另立名表）。 */
+function personHitNameOf(row) {
+  return persons.personName(row) || ''
+}
+
+/** 行編碼（詳情路由參數）：`code` ⇒ `id` ⇒ `_id`。 */
+function personHitCodeOf(row) {
+  if (!row || typeof row !== 'object') return ''
+  return personHitText(row.code) || personHitText(row.id) || personHitText(row._id)
+}
+
+/** 生卒（兩端 ⇒ `1904–1984`；只一端 ⇒ 該端；皆無 ⇒ 空串 ⇒ 該片段省略）。 */
+function personHitLifeOf(row) {
+  const birth = personHitText(row && row.birth_year)
+  const death = personHitText(row && row.death_year)
+  if (birth && death) return `${birth}–${death}`
+  return birth || death
+}
+
+/** 朝代（缺值 ⇒ 空串 ⇒ 該片段省略）。 */
+function personHitDynastyOf(row) {
+  return personHitText(row && row.dynasty)
+}
+
+/** 命中行（**全量**；關鍵詞空 / 索引未就緒 ⇒ `[]`）。 */
+const personHitRowsAll = computed(() => {
+  const kw = keyword.value
+  if (!kw) return []
+  /* 索引未就緒（載入失敗 / 尚未落定）⇒ 靜默零渲染。 */
+  if (!personCards.personIndexReady()) return []
+  try {
+    const rows = persons.listPersons()
+    if (!Array.isArray(rows) || rows.length === 0) return []
+    return searchPersons(buildPersonIndex(rows), kw)
+  } catch {
+    /* 檢索面任何异常一律收斂為零命中：不報錯、不影響印章結果。 */
+    return []
+  }
+})
+
+/** 可上屏的命中（有編碼、有姓名；「共 N 位」計數取索引命中總數）。 */
+const personHitRows = computed(() =>
+  personHitRowsAll.value.filter((row) => personHitCodeOf(row) && personHitNameOf(row))
+)
+
+/** 命中總數（與索引 `searchPersons` 長度同源）。 */
+const personHitCount = computed(() => personHitRowsAll.value.length)
+
+/** 上屏條目（最多 `PERSON_HIT_LIMIT` 位）。 */
+const personHitItems = computed(() =>
+  personHitRows.value.slice(0, PERSON_HIT_LIMIT).map((row) => {
+    const name = personHitNameOf(row)
+    const parts = [personHitLifeOf(row), personHitDynastyOf(row)].filter(Boolean)
+    return {
+      code: personHitCodeOf(row),
+      label: parts.length > 0 ? `${name}（${parts.join(' · ')}）` : name
+    }
+  })
+)
+
+/** 超出 3 位 ⇒ 「共 N 位，查看全部」入口。 */
+const personHitMore = computed(() => personHitCount.value > PERSON_HIT_LIMIT)
+
+/** 命中條渲染判據（關鍵詞空 / 無命中 / 索引未就緒 ⇒ `false` ⇒ **零 DOM**）。 */
+const showPersonHits = computed(() => personHitItems.value.length > 0)
 
 /* 任何一次写入后 +1，使下面的派生读数立即重算（服务层读的是已落盘数据）；
    列表侧同样依赖它 ⇒ 上傳 / 清除本機資料後自動**重置到首頁**重拉。 */
@@ -741,6 +831,37 @@ async function confirmClearLocal() {
       @reset="resetFilter"
     />
 
+    <!-- **印人命中條（本單）**：位置 ＝ 篩選區下方、結果區上方（與兩者同 24px 節奏）。
+         判據 `showPersonHits`（關鍵詞空 / 無命中 / 索引未就緒 ⇒ **零 DOM**，不是 CSS 隱藏）。
+         標題 `印人` ＋ 命中數 `共 N 位`；超出 3 位 ⇒ 「共 N 位，查看全部」鏈 `/persons`
+         （`PersonIndexView` 只讀 `route.query.propose`、**不支持 `q` 參數** ⇒ 不帶 `q`）。 -->
+    <div v-if="showPersonHits" class="square__person-hits" data-square-person-hits>
+      <p class="square__person-hits-head">
+        <span class="square__person-hits-title">印人</span>
+        <router-link
+          v-if="personHitMore"
+          class="square__person-hits-more"
+          data-square-person-hit-more
+          to="/persons"
+        >共 {{ personHitCount }} 位，查看全部</router-link>
+        <span v-else class="square__person-hits-count">共 {{ personHitCount }} 位</span>
+      </p>
+      <ul class="square__person-hits-list">
+        <li
+          v-for="item in personHitItems"
+          :key="item.code"
+          class="square__person-hits-item"
+          :data-square-person-hit="item.code"
+        >
+          <router-link
+            class="square__person-hits-link"
+            data-square-person-hit-link
+            :to="`/persons/${item.code}`"
+          >{{ item.label }}</router-link>
+        </li>
+      </ul>
+    </div>
+
     <!-- 識別編碼入口（§5｜R-4）：**已上收頁頭單框雙態搜索**（`HeaderSearch`），本頁不再另設入口。
          本頁只按 `route.query.code` 精確查、查無即空態，不回落關鍵詞 `q`、不模糊匹配。 -->
 
@@ -851,11 +972,17 @@ async function confirmClearLocal() {
       desc="雲端藏品資料載入中，就緒後會自動顯示；載入過慢時會自動重試一次。"
     />
 
+    <!-- 空態（本單）：同時有印人命中 ⇒ 文案加一句引導（繁；`N` ＝ 命中印人數），
+         無印人命中 ⇒ **原文案逐字不變**。 -->
     <PlaceholderPanel
       v-else
       glyph="覓"
-      title="沒有符合條件的印章"
-      desc="可調整朝代、印面內容、印面風格或大類，或清空檢索詞後再試。"
+      :title="personHitCount > 0 ? '沒有符合條件的印章；' : '沒有符合條件的印章'"
+      :desc="
+        personHitCount > 0
+          ? `但有 ${personHitCount} 位印人姓名相符，可先看印人，或調整篩選後再試。`
+          : '可調整朝代、印面內容、印面風格或大類，或清空檢索詞後再試。'
+      "
     />
 
     <!-- **分頁尾巴**：哨兵元素 ＝ 滾到底自動續拉的觀測點；「載入更多」按鈕走同一執行點
@@ -1002,6 +1129,51 @@ async function confirmClearLocal() {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--s-4);
   margin-top: var(--s-4);
+}
+
+/* **印人命中條（本單）**：位置 ＝ 篩選區下方、結果區上方；上下留白沿用 24px 節奏
+   （`--s-5`）。配色只取既有令牌（`--c-surface-sunken` / `--c-line` / `--t-sm` / `--r-sm`）。 */
+.square__person-hits {
+  margin: var(--s-5) 0;
+  padding: var(--s-3) var(--s-4);
+  background: var(--c-surface-sunken);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+  font-size: var(--t-sm);
+}
+
+.square__person-hits-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin: 0;
+  color: var(--c-text-muted);
+  font-size: var(--t-sm);
+}
+
+.square__person-hits-title {
+  font-weight: 600;
+  color: var(--c-text);
+}
+
+.square__person-hits-more {
+  color: var(--slot-gold-text);
+  text-decoration: underline;
+}
+
+.square__person-hits-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.square__person-hits-link {
+  color: var(--slot-gold-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* 分頁尾巴（已載入 / 共 N 枚 ＋ 「載入更多」）：與網格同列寬、居中；滾到底自動續拉的哨兵。 */

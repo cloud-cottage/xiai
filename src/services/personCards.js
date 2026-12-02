@@ -426,6 +426,33 @@ export function isBasicInfoOnlyCard(row) {
   return BASIC_INFO_ONLY_DETAIL_KEYS.every((key) => isEmptyDetailValue(row[key]))
 }
 
+/**
+ * **姓 / 名取值链（页首「姓」「名」两项的唯一真源）** —— 繁体面优先：
+ * `family_name_cht` → `family_name` →（两者皆缺 ⇒ `''` ⇒ 视图该项**整块不渲染**）。
+ *
+ * 硬红线：**绝不从 `name` 硬拆** —— 复姓（如 `歐陽…`）与单名按字数切必然切错；
+ * `name` 只是显示名，不是拆分来源。缺值一律空串（不返回 `—`、不猜、不留空 `dd`）。
+ *
+ * @param {object} row CARD 详情行 / 本地降级行 / 索引行（缺键＝空）
+ * @returns {string} 「姓」（繁体面优先；无值 ⇒ `''`）
+ */
+export function personFamilyNameOf(row) {
+  const src = row && typeof row === 'object' ? row : {}
+  return textOf(src.family_name_cht) || textOf(src.family_name)
+}
+
+/**
+ * 「名」的取值链（与 `personFamilyNameOf` 同形）：
+ * `given_name_cht` → `given_name` →（皆缺 ⇒ `''` ⇒ 该项整块不渲染）。
+ *
+ * @param {object} row CARD 详情行 / 本地降级行 / 索引行（缺键＝空）
+ * @returns {string} 「名」（繁体面优先；无值 ⇒ `''`）
+ */
+export function personGivenNameOf(row) {
+  const src = row && typeof row === 'object' ? row : {}
+  return textOf(src.given_name_cht) || textOf(src.given_name)
+}
+
 /* ---------------------------------------------------------------------------
    4. 详情（单人全字段；60 s 缓存 ＋ 本地降级）
    ------------------------------------------------------------------------- */
@@ -442,6 +469,10 @@ function normalizePersonDetail(person, fallbackId) {
   const courtesyAlts = textsOf(src.courtesy_alt_names)
   const courtesyName = textOf(src.courtesy_name) || courtesy[0] || ''
   const artName = textOf(src.art_name) || art[0] || ''
+  /* 姓名拆分两面**分别投影**：繁体面 `*_cht` 原样透传（缺 ⇒ 空串），与简体标识面并列；
+     **不在此处做取舍** —— 取值链单点在 `personFamilyNameOf` / `personGivenNameOf`。 */
+  const familyCht = textOf(src.family_name_cht)
+  const givenCht = textOf(src.given_name_cht)
   const family = textOf(src.family_name)
   const given = textOf(src.given_name)
   return {
@@ -450,6 +481,8 @@ function normalizePersonDetail(person, fallbackId) {
     name: textOf(src.name) || `${family}${given}`,
     family_name: family,
     given_name: given,
+    family_name_cht: familyCht,
+    given_name_cht: givenCht,
     courtesy_name: courtesyName,
     courtesy_alt_names: courtesyAlts.length > 0 ? courtesyAlts : courtesy.slice(1),
     courtesy_names: courtesy.length > 0 ? courtesy : courtesyName ? [courtesyName] : [],
@@ -482,6 +515,9 @@ function localPersonDetailOf(row, fallbackId) {
       name: `${attrs.family_name || ''}${attrs.given_name || ''}` || attrs.name,
       family_name: attrs.family_name,
       given_name: attrs.given_name,
+      /* 繁体姓名面：本地行**通常没有**这两键 ⇒ `textOf` 归一成空串（不报错、不臆造）。 */
+      family_name_cht: row && row.family_name_cht,
+      given_name_cht: row && row.given_name_cht,
       courtesy_name: attrs.courtesy_name,
       art_name: attrs.art_name,
       zhaihao: attrs.zhaihao,

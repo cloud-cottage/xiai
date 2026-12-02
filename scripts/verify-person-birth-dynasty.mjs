@@ -19,10 +19,12 @@
  *   D  双前缀形态：每桶 `from` / `to` 两端 `periodLabel` ⇒ 纯分期名、
  *      `birthPeriodLabel` ＝ `生于` ＋ 同名（第二字段「成于…」可直接复用表）。
  *   E  样本：`1904`（`PR000000101`）⇒ `生于清末`。
- *   F  静态接线：`dt`＝`生年` 且排在「朝代」之后、钩子恰 1 处、`v-if` 门在场、
- *      样式类模板 / `<style>` 两处都在、`person.dynasty` 行为一字未改、
+ *   F  静态接线（**本单更新**）：「生年」`dt` 已退场（0 处）而徽标钩子恰 1 处、
+ *      页首源序 `person__sub` → 分期徽标行 `person__periods` → `person__facts`、
+ *      `v-if` 门在场、样式类模板 / `<style>` 两处都在（共用 `person__period-badge`）、
+ *      `person.dynasty` 视图模型一字未改且朝代钩子退场（0 处）、
  *      视图内零「生于」字面（文案单点）、`periodFromYear` 全 `src/**` 恰 1 个定义。
- *   G  负对照（**内存变异，不写被测件**）：改表里的一个 `to` / 抹掉 `dt` 文案 ⇒ 对应判据由真翻假。
+ *   G  负对照（**内存变异，不写被测件**）：改表里的一个 `to` / 把徽标钩子改名 ⇒ 对应判据由真翻假。
  *
  * 退出码：全绿 0 / 有红 1（对拍惯例）。每条打印 `输入 → 输出`。
  */
@@ -56,7 +58,7 @@ function check(id, title, expected, actual, input) {
 /* ------------------------------------------------------- 期望表（逐字钉住） */
 const EXPECTED_NAMES = [
   '唐初', '唐中叶', '唐末', '五代', '宋初', '宋中叶', '宋末', '元初', '元末',
-  '明初', '明中叶', '明末', '清初', '清中叶', '清末', '民国', '文革前', '文革', '当代'
+  '明初', '明中叶', '明末', '清初', '清中叶', '清末', '民國', '文革前', '文革', '当代'
 ]
 
 /* ---------------------------------------------------------------- A 表结构 */
@@ -91,7 +93,7 @@ const BOUNDARY_CASES = [
   [1321, '生于元末'], [1367, '生于元末'], [1368, '生于明初'], [1435, '生于明初'],
   [1436, '生于明中叶'], [1566, '生于明中叶'], [1567, '生于明末'], [1643, '生于明末'],
   [1644, '生于清初'], [1722, '生于清初'], [1723, '生于清中叶'], [1795, '生于清中叶'],
-  [1796, '生于清末'], [1911, '生于清末'], [1912, '生于民国'], [1948, '生于民国'],
+  [1796, '生于清末'], [1911, '生于清末'], [1912, '生于民國'], [1948, '生于民國'],
   [1949, '生于文革前'], [1965, '生于文革前'], [1966, '生于文革'], [1976, '生于文革'],
   [1977, '生于当代'], [1994, '生于当代'],
   /* 表外（早于 618 / 开口段上界之外）⇒ 空串 ⇒ 视图整块不渲染。 */
@@ -139,29 +141,34 @@ const HOOK = 'data-person-birth-dynasty'
 check('F1', '视图引入 `birthPeriodLabel`（单点 `utils/periodFromYear.js`）', true, /import\s*\{\s*birthPeriodLabel\s*\}\s*from\s*'\.\.\/utils\/periodFromYear\.js'/.test(VIEW_SRC))
 check('F2', 'computed `birthPeriod` 由 `row.value.birth_year` 派生', true, VIEW_SRC.includes('const birthPeriod = computed(() => birthPeriodLabel(row.value && row.value.birth_year))'))
 check('F3', '钩子 `data-person-birth-dynasty` 在模板中恰 1 处', 1, (VIEW_SRC.match(new RegExp(HOOK, 'g')) || []).length)
-check('F4', '`dt` 文案逐字 `生年`（不是「生年朝代」）', true, VIEW_SRC.includes('<dt>生年</dt>'))
+/* 本单：「生年」`dt` 退场 ⇒ 断言翻成**负向**（dt 0 处），徽标钩子仍恰 1 处。 */
+check('F4', '「生年」`dt` 已退场（0 处）且徽标钩子恰 1 处（本单预期）', [0, 1], [
+  (VIEW_SRC.match(/<dt>生年<\/dt>/g) || []).length,
+  (VIEW_SRC.match(new RegExp(HOOK, 'g')) || []).length
+])
 check(
   'F5',
-  '渲染顺序：朝代 → 生年 → CBDB（生年排在「朝代」之后）',
+  '渲染顺序：`person__sub` → 分期徽标行 `person__periods` → `person__facts`（源序）',
   true,
   (() => {
-    const dynasty = VIEW_SRC.indexOf('data-person-dynasty')
-    const birth = VIEW_SRC.indexOf(HOOK)
-    const cbdb = VIEW_SRC.indexOf('data-person-cbdb')
-    return dynasty > -1 && dynasty < birth && birth < cbdb
+    const sub = VIEW_SRC.indexOf('class="person__sub"')
+    const periods = VIEW_SRC.indexOf('data-person-periods')
+    const facts = VIEW_SRC.indexOf('class="person__facts"')
+    return sub > -1 && sub < periods && periods < facts
   })()
 )
 check('F6', '缺值整块不渲染：`v-if="birthPeriod"` 门在场', true, VIEW_SRC.includes('v-if="birthPeriod"'))
-check('F7', '样式类模板与 `<style>` 两处都在（改类必同批）', [1, 1], [
-  (VIEW_SRC.match(/class="person__birth-dynasty"/g) || []).length,
-  (VIEW_SRC.match(/^\.person__birth-dynasty \{/gm) || []).length
+/* 本单：徽标改用共用类 `person__period-badge`（两枚徽标共用一段 CSS）⇒ 模板 2 处 / 样式 1 段。 */
+check('F7', '样式类模板与 `<style>` 两处都在（`person__period-badge` 改类必同批）', [2, 1], [
+  (VIEW_SRC.match(/class="person__period-badge"/g) || []).length,
+  (VIEW_SRC.match(/^\.person__period-badge \{/gm) || []).length
 ])
 check(
   'F8',
   '徽标样式零新色值（只引既有 token：`--c-line` / `--c-surface-sunken` / `--c-text-muted` / `--t-xs` / `--r-sm` / `--s-2`）',
   true,
   (() => {
-    const block = VIEW_SRC.match(/\.person__birth-dynasty \{[^}]*\}/)
+    const block = VIEW_SRC.match(/\.person__period-badge \{[^}]*\}/)
     if (!block) return false
     const hexish = (block[0].match(/#[0-9a-fA-F]{3,8}|rgba?\(/g) || []).length
     return hexish === 0 && /var\(--c-line\)/.test(block[0]) && /var\(--c-text-muted\)/.test(block[0])
@@ -169,11 +176,12 @@ check(
 )
 check(
   'F9',
-  '`person.dynasty` 行为一字未改（待考仍显待考）',
+  '`person.dynasty` 视图模型一字未改（待考仍显待考），且朝代钩子本单退场（0 处）',
   [true, true],
   [
     VIEW_SRC.includes("dynasty: textOf(item.dynasty) || '待考'"),
-    VIEW_SRC.includes("unknownDynasty: textOf(item.dynasty) === ''") && VIEW_SRC.includes('data-person-dynasty')
+    VIEW_SRC.includes("unknownDynasty: textOf(item.dynasty) === ''") &&
+      (VIEW_SRC.match(/data-person-dynasty/g) || []).length === 0
   ]
 )
 check('F10', '视图内零「生于」字面（文案单点在工具函数，不在视图拼）', 0, (VIEW_SRC.match(/生于/g) || []).length)
@@ -219,18 +227,22 @@ check(
 
 /* ----------------------------------------------------- G 负对照（内存变异） */
 const tableJudge = (src) => /name: '清末', from: 1796, to: 1911/.test(src)
-const dtJudge = (src) => src.includes('<dt>生年</dt>')
 check(
   'G1',
   '负对照①：内存改表里清末的 `to` ⇒ 判据由真翻假（读真源、非常量）',
   { original: true, mutated: false },
   { original: tableJudge(UTIL_SRC), mutated: tableJudge(UTIL_SRC.replace('from: 1796, to: 1911', 'from: 1796, to: 1910')) }
 )
+/* 本单：「生年」`dt` 已退场 ⇒ 负对照②改钉**徽标钩子**（内存改名 ⇒ 判据由真翻假）。 */
+const hookJudge = (src) => (src.match(/data-person-birth-dynasty/g) || []).length === 1
 check(
   'G2',
-  '负对照②：内存把 `dt` 改一个字 ⇒ 判据由真翻假（文案逐字钉住）',
+  '负对照②：内存把徽标钩子改名 ⇒ 判据由真翻假（钩子逐字钉住）',
   { original: true, mutated: false },
-  { original: dtJudge(VIEW_SRC), mutated: dtJudge(VIEW_SRC.replace('<dt>生年</dt>', '<dt>生卒</dt>')) }
+  {
+    original: hookJudge(VIEW_SRC),
+    mutated: hookJudge(VIEW_SRC.replace('data-person-birth-dynasty', 'data-person-birth-era'))
+  }
 )
 
 /* ---------------------------------------------------------------- 汇总 */

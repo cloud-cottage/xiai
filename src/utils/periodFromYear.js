@@ -66,7 +66,7 @@ export const PERIOD_RANGES = Object.freeze([
   Object.freeze({ name: '清初', from: 1644, to: 1722 }),
   Object.freeze({ name: '清中叶', from: 1723, to: 1795 }),
   Object.freeze({ name: '清末', from: 1796, to: 1911 }),
-  Object.freeze({ name: '民国', from: 1912, to: 1948 }),
+  Object.freeze({ name: '民國', from: 1912, to: 1948 }),
   Object.freeze({ name: '文革前', from: 1949, to: 1965 }),
   Object.freeze({ name: '文革', from: 1966, to: 1976 }),
   Object.freeze({ name: '当代', from: 1977, to: null })

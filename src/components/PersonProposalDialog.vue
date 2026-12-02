@@ -20,7 +20,7 @@
  *     提交值＝用户所见当前值，逐字（沿「不转用户输入」口径）。
  *   · 登录门在**入口处**（未登录点入口走登录引导，不静默失败）；本组件不再重复引导，
  *     服务层仍会独立拒一次（双保险）。
- *   · ESC ＝ 取消（单一实现 `useEscToClose`，见 `utils/useEscToClose.js`）；**提交中 ESC 不生效**。
+ *   · ESC ＝ 取消（单一实现 `useEscToClose`，见 `utils/useEscToClose.js`）；**送出中 ESC 不生效**。
  *   · 上屏文案一律繁體（`s2t(x) === x`）。
  *   · 旧的三动作转换钮在本表单内**已全部替换**为开关图标；
  *     该旧组件仍被 `UploadSealDialog` / `AddSealFaceDialog` / `SealFolderPicker` 使用，**本单不动**。
@@ -36,7 +36,7 @@ const emit = defineEmits(['close', 'submitted'])
 
 /** 提交结果文案（成功 / 跳过 / 失败一律用服务层原文，不受本组件改写）。 */
 const feedback = ref('')
-/** 提交中（一次性提交守卫 ＋ ESC 失效判据）。 */
+/** 送出中（一次性提交守卫 ＋ ESC 失效判据）。 */
 const busy = ref(false)
 
 /** 表单字段（与原内联版逐字同键；提交时再映射成载荷键）。 */
@@ -134,7 +134,7 @@ async function submit() {
   }
 }
 
-/* ESC ＝ 取消（单点实现）；提交中不生效，且不向底层弹窗穿透。 */
+/* ESC ＝ 取消（单点实现）；送出中不生效，且不向底层弹窗穿透。 */
 useEscToClose({ onCancel: close, isBusy: () => busy.value })
 </script>
 
@@ -270,7 +270,7 @@ useEscToClose({ onCancel: close, isBusy: () => busy.value })
           :disabled="busy"
           @click="submit"
         >
-          {{ busy ? '提交中…' : '送出舉薦' }}
+          {{ busy ? '送出中…' : '送出舉薦' }}
         </button>
       </div>
     </div>
