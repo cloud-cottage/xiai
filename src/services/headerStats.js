@@ -9,10 +9,13 @@
  * `statsItems`（既有 computed）；緩存只是「進頁立即上屏 ＋ TTL 內跳過只為這行的取數口」。
  *
  * **緩存（公共統計、不含任何身份資訊）**：
- *   · 存 `localStorage`（24 小時粒度必須跨標籤頁 / 跨會話），鍵 `xiai:header-stats:v1`，
+ *   · 存 `localStorage`（24 小時粒度必須跨標籤頁 / 跨會話），鍵 `xiai:header-stats:v2`，
  *     按 route name 存 `{ items, at }`；`items` 只存 `{label, value, unit}` 三鍵（落地前剝一切其餘鍵）。
- *   · TTL ＝ `HEADER_STATS_TTL_MS`（24 小時；具名常量，一句話可改）。僅鍵版本號升級（v1→v2）
- *     或 TTL 過期才**自然失效**；**不隨退出登錄清除**（公共統計、無身份）。
+ *   · TTL ＝ `HEADER_STATS_TTL_MS`（24 小時；具名常量，一句話可改）。僅鍵版本號升級（v1→v2，
+ *     **2026-12-02**：`/persons` 第三項「朝代」改「分期」，舊鍵裡存的是舊標籤 ⇒ 升版讓全體用戶
+ *     下次進頁立即重取、不等 24h）或 TTL 過期才**自然失效**；舊版鍵（`v1` 及更早）由
+ *     `purgeLegacyCache()` **進頁即刪**（不留殘留、也避免舊標籤再被讀回）；
+ *     **不隨退出登錄清除**（公共統計、無身份）。
  *   · 進頁（或全頁刷新）時 `headerStatsOf()` 先讀內存註冊表，缺則讀緩存（**過期也讀回**）⇒ 立即上屏，
  *     避免「取數落定前」的空白幀；頁面 `statsItems` 落定後覆蓋並回寫緩存。
  *
@@ -23,8 +26,11 @@
  */
 import { reactive, ref } from 'vue'
 
-/** **緩存鍵**（鍵版本號升級（v1→v2）即自然失效全部緩存）。 */
-export const HEADER_STATS_CACHE_KEY = 'xiai:header-stats:v1'
+/** **緩存鍵**（鍵版本號升級（v1→v2）即自然失效全部緩存；2026-12-02 升版 ⇒ 舊標籤「朝代」立即重取）。 */
+export const HEADER_STATS_CACHE_KEY = 'xiai:header-stats:v2'
+
+/** **舊版鍵**（`v1`，鍵升版後不再讀寫）：進頁即清，免得舊標籤殘留 24h。 */
+const LEGACY_CACHE_KEYS = Object.freeze(['xiai:header-stats:v1'])
 
 /** **TTL（毫秒）**：緩存新鮮窗 ＝ 24 小時（具名常量，一句話可改）。 */
 export const HEADER_STATS_TTL_MS = 24 * 60 * 60 * 1000
@@ -46,6 +52,24 @@ function storage() {
     return null
   }
 }
+
+/**
+ * 清掉**舊版**緩存鍵（`v1` 及更早）：鍵版本升級後舊鍵不再被讀寫，這裡**進頁即刪**
+ * （不留殘留、也不讓舊標籤「朝代」再被讀回）—— 不必等 24h TTL。
+ */
+function purgeLegacyCache() {
+  const store = storage()
+  if (!store) return
+  for (const key of LEGACY_CACHE_KEYS) {
+    if (key === HEADER_STATS_CACHE_KEY) continue /* 當前鍵不動。 */
+    try {
+      store.removeItem(key)
+    } catch {
+      /* 不可用 / 受限 ⇒ 靜默（殘留不影響新鍵讀寫）。 */
+    }
+  }
+}
+purgeLegacyCache()
 
 /** 規範化一項為恰三鍵 `{label, value, unit}`（剝一切其餘鍵 —— 不含身份信息）；非法 ⇒ `null`。 */
 function normalizeItem(raw) {

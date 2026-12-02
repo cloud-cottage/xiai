@@ -47,6 +47,8 @@ import {
   maturePeriodLabel,
   birthPeriodLabel
 } from '../src/utils/periodFromYear.js'
+/* 页头项级鉤子真源（真 import ⇒ 判的是被测件本体，不是源码字面的复制品）。 */
+import { ITEM_HOOKS, hookOf } from '../src/data/pageStatsHooks.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -302,11 +304,16 @@ check(
 
 check(
   'A7',
-  '页头项级钩子真源同步：`分期` 沿用钩子值 `dynasties`（取值面九值不改）、`朝代` 名词不再映射',
-  { fenqi: true, chaodaiGone: true },
+  '页头项级钩子真源同步：`分期` 沿用钩子值 `dynasties`（取值面九值不改）、`朝代` 作**弃用别名**同钩 `dynasties`（v1.155 起改称分期，别名仅供旧缓存兼容）',
+  { fenqi: true, chaodaiAlias: true, nineValues: true },
   {
     fenqi: /分期: 'dynasties'/.test(HOOKS_SRC),
-    chaodaiGone: !/朝代: 'dynasties'/.test(HOOKS_SRC)
+    chaodaiAlias: /朝代: 'dynasties'/.test(HOOKS_SRC) &&
+      /[弃棄]用[別别]名/.test(HOOKS_SRC) &&
+      hookOf('朝代') === 'dynasties' &&
+      hookOf('分期') === 'dynasties',
+    /* 取值面仍恰九值（别名不增值，与 `印谱影像` 同例）。 */
+    nineValues: new Set(Object.values(ITEM_HOOKS)).size === 9
   }
 )
 
