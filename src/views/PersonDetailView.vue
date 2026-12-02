@@ -2,7 +2,7 @@
 /**
  * 印人詳情（`/persons/:code`）—— 接名錄頁 vA 的行點擊。
  * ============================================================================
- * 版面：返回鏈（回 `/persons`）→ 頁首（姓名 ＋ 生卒 ＋ 籍貫 ＋ 朝代 ＋ CBDB 編號）
+ * 版面：返回鏈（回 `/persons`）→ 頁首（姓名 ＋ 生卒 ＋ 籍貫 ＋ 朝代 ＋ 生年分期 ＋ CBDB 編號）
  *      → 屬性區塊（字 / 別字 / 號 / 齋號 / 別署齋號 / 別號）→ 小傳。
  *
  * 硬口徑（逐條，與名錄頁同一套）：
@@ -30,6 +30,9 @@ import { ADMIN_LABEL } from '../data/roleLabels.js'
 import AdminBadge from '../components/AdminBadge.vue'
 /* 彈窗 ESC ＝ 取消（**全倉單點** `utils/useEscToClose.js`；本頁恰 1 扇自建彈窗 ⇒ 1 層）。 */
 import { useEscToClose } from '../utils/useEscToClose.js'
+/* 生年分期（**全倉單點** `utils/periodFromYear.js`：年段表 ＋ `birthPeriodLabel`；
+   本頁只取文案，不自拼年段；`person.dynasty` 一行未動）。 */
+import { birthPeriodLabel } from '../utils/periodFromYear.js'
 
 const route = useRoute()
 /* 路由替換（`tmp-` 暂存编号解析成功时 `replace` 而非 `push` —— 不留一条坏历史）。 */
@@ -182,6 +185,9 @@ const person = computed(() => {
 const loading = computed(
   () => !person.value && (detailLoading.value || (!detail.value && source.value.pending))
 )
+/* 生年分期徽標（**由 `birth_year` 派生**，判定單點 `utils/periodFromYear.js::birthPeriodLabel`）：
+   缺值 / 表外 ⇒ 空串 ⇒ 模板 `v-if` 整塊不渲染；**不碰 `person.dynasty`**（待考仍顯待考）。 */
+const birthPeriod = computed(() => birthPeriodLabel(row.value && row.value.birth_year))
 /* 「僅基礎信息」提示：判定**单点**在 `services/personCards.js::isBasicInfoOnlyCard`
    （名录页同一函数）；本页只喂**原始详情行**（10 键全空 ⇒ 只余姓名 / 朝代）。 */
 const basicInfoOnly = computed(() => (row.value ? isBasicInfoOnlyCard(row.value) : false))
@@ -352,6 +358,12 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
           <div class="person__fact">
             <dt>朝代</dt>
             <dd :class="{ 'person__na': person.unknownDynasty }" data-person-dynasty>{{ person.dynasty }}</dd>
+          </div>
+          <!-- 生年分期（**由 `birth_year` 派生**，文案單點 `utils/periodFromYear.js`）：
+               缺值 / 表外 ⇒ `v-if` 恆假 ⇒ **整塊不渲染**（不是渲染空佔位）。 -->
+          <div v-if="birthPeriod" class="person__fact">
+            <dt>生年</dt>
+            <dd><span class="person__birth-dynasty" data-person-birth-dynasty>{{ birthPeriod }}</span></dd>
           </div>
           <div v-if="person.cbdbId" class="person__fact">
             <dt>CBDB 編號</dt>
@@ -662,6 +674,18 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
 
 .person__na {
   color: var(--c-text-muted);
+}
+
+/* 生年分期徽標（淡色小底：圓角 ＋ 弱化前景；**色值 / 字號全走既有 token，零新色值**）。 */
+.person__birth-dynasty {
+  display: inline-block;
+  padding: 1px var(--s-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+  background: var(--c-surface-sunken);
+  color: var(--c-text-muted);
+  font-size: var(--t-xs);
+  letter-spacing: 0.04em;
 }
 
 /* ------------------------------ 屬性區塊 ------------------------------ */
