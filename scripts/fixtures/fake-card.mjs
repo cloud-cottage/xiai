@@ -37,7 +37,7 @@ export const TEST_CARD_BASE_URL = 'http://fake-card.invalid/card-api'
 /** 假 CARD 首个分配 id（九位数字串，与 CARD `person_id` 形态同形）。 */
 export const TEST_CARD_FIRST_ID = 900000001
 
-/** 索引投影的基键面（逐字 10 键，与 `card-api/lib/ops.js::INDEX_FIELDS` 同值同序）。 */
+/** 索引投影的基键面（逐字 12 键，与 `card-api/lib/ops.js::INDEX_FIELDS` 同值同序）。 */
 export const TEST_CARD_INDEX_FIELDS = [
   'person_id',
   'name',
@@ -46,6 +46,9 @@ export const TEST_CARD_INDEX_FIELDS = [
   'courtesy_name',
   'art_name',
   'zhaihao',
+  /* CARD v1.155（`card-api@fc80a5a`）：`zhaihao` 之后两个年份（顺序同上游 `INDEX_FIELDS`）。 */
+  'birth_year',
+  'mature_year',
   'dynasty',
   'tags',
   'cbdb_id'
@@ -54,9 +57,16 @@ export const TEST_CARD_INDEX_FIELDS = [
 /** `include_biehao:true` 时追加的两键（＝ `card-api` 的 `INDEX_EXTRA_FIELDS`）。 */
 export const TEST_CARD_INDEX_EXTRA_FIELDS = ['biehao_text', 'zhaihao_alts']
 
+/** 年份归一（**逐字同 `card-api/lib/ops.js::asYear`**）：可解析成有限数字 ⇒ 数字；缺 / 坏 ⇒ `0`。 */
+export function asYear(value) {
+  if (value === null || value === undefined || value === '') return 0
+  const n = Number(value)
+  return Number.isFinite(n) ? n : 0
+}
+
 /**
  * 索引行投影（**与生产 `card-api` 的 `projectIndexRow` 同法**）：
- * 固定 10 字段，`includeBiehao` 时再追加 `biehao_text` / `zhaihao_alts`
+ * 固定 12 字段，`includeBiehao` 时再追加 `biehao_text` / `zhaihao_alts`
  * （別號最占体积 ⇒ 按需取；名录首屏不带、搜索面才带）。
  */
 export function projectIndexRow(doc, includeBiehao) {
@@ -71,6 +81,8 @@ export function projectIndexRow(doc, includeBiehao) {
     courtesy_name: asText(row.courtesy_name),
     art_name: asText(row.art_name),
     zhaihao: asText(row.zhaihao),
+    birth_year: asYear(row.birth_year),
+    mature_year: asYear(row.mature_year),
     dynasty: asText(row.dynasty),
     tags: asTextArray(row.tags),
     cbdb_id: asText(row.cbdb_id)
@@ -111,7 +123,7 @@ export function createFakeCard(options = {}) {
     const payload = body.payload || {}
     if (body.op === 'ping') return reply({ ok: true, version: '1', persons: state.persons.size })
     /* **索引读面（`getIndex`）**：与生产 `card-api::getIndex` 同契约
-       （`{ok, generated_at, count, rows}`，行面 10 键 / `include_biehao` 时 12 键）。 */
+       （`{ok, generated_at, count, rows}`，行面 12 键 / `include_biehao` 时 14 键）。 */
     if (body.op === 'getIndex') {
       const includeBiehao = payload.include_biehao === true
       const rows = [...state.persons.values()].map((row) => projectIndexRow(row, includeBiehao))

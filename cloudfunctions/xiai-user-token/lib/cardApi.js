@@ -436,7 +436,7 @@ async function findCardIdByRefs(refs) {
  *
  * 回包 `person` 是 CARD 行**原样**（含 `biography` / `biography_chs` / `native_place` /
  * `biehao_text` / `zhaihao_alts` / `sources` / `version` 等全字段）—— 与 `getIndex`
- * 的 10 键瘦投影相对，**这里不做键面收窄**（上游就是主库真源）。
+ * 的 12 键瘦投影相对，**这里不做键面收窄**（上游就是主库真源）。
  * **单行读不做缓存**：写后立刻读必须能看到新值（索引才走 60s 缓存，见 `cardGetIndex`）。
  * @param {string} personId CARD `person_id`（九位数字串；`PR…` 形态属本地编号，**先经
  *   `xiai_persons.card_id` 映射**，本函数只认九位）
@@ -549,11 +549,11 @@ async function cardUpsertPerson(person, source) {
 
    回包口径（**上游 `card-api::getIndex` 逐字**）：
      `{ ok:true, generated_at:<ISO>, count:<行数>, rows:[…] }`
-     每行**基面 10 键**（`person_id,name,family_name,given_name,courtesy_name,
-     art_name,zhaihao,dynasty,tags,cbdb_id`）；`include_biehao:true` 再追加
-     **2 键**（`biehao_text` / `zhaihao_alts`）⇒ 12 键（別號最占体积，按需取）。
+     每行**基面 12 键**（`person_id,name,family_name,given_name,courtesy_name,
+     art_name,zhaihao,birth_year,mature_year,dynasty,tags,cbdb_id`）；`include_biehao:true`
+     再追加 **2 键**（`biehao_text` / `zhaihao_alts`）⇒ 14 键（別號最占体积，按需取）。
    本文件**不信任上游的形状**：回包逐行经 `cardIndexRowOf` 收成上面这个封闭键面
-   （多出的键**丢弃**、缺的键补 `''` / `[]`）—— 消费方（前端 / 匹配面）因此可以
+   （多出的键**丢弃**、缺的键补 `''` / `[]` / 年份 `0`）—— 消费方（前端 / 匹配面）因此可以
    按固定键面解析。
 
    缓存：**进程内 Map ＋ 60s TTL，键 ＝ `includeBiehao`**（两个键面各自一份；一次名录页
@@ -568,7 +568,7 @@ async function cardUpsertPerson(person, source) {
 /** 索引缓存 TTL（＝ CARD 侧 `INDEX_TTL_MS` 同值；一次名录页 / 批审只拉一次）。 */
 const CARD_INDEX_TTL_MS = 60 * 1000
 
-/** 索引行的**基**键面（逐字 10 键，顺序即 CARD `INDEX_FIELDS`）。 */
+/** 索引行的**基**键面（逐字 12 键，顺序即 CARD `INDEX_FIELDS`）。 */
 const CARD_INDEX_ROW_KEYS = Object.freeze([
   'person_id',
   'name',
@@ -577,6 +577,11 @@ const CARD_INDEX_ROW_KEYS = Object.freeze([
   'courtesy_name',
   'art_name',
   'zhaihao',
+  /* **CARD v1.155（`card-api@fc80a5a`）**：`getIndex` 投影在 `zhaihao` 之后带两个年份
+     （顺序与上游 `INDEX_FIELDS` 逐字一致 ⇒ 便于对拍）；`dynasty` 本步**保留**（待前端
+     S3 切完再由上游删）。**缺值归一成 `0`**（见 `asYear`），与上游同尺。 */
+  'birth_year',
+  'mature_year',
   'dynasty',
   'tags',
   'cbdb_id'
@@ -602,11 +607,29 @@ function indexCacheKeyOf(includeBiehao) {
 }
 
 /**
- * 把上游索引行收成**封闭键面**（基 10 键；`includeBiehao` 再 2 键）。
- * 值不做业务改写：文本键 trim 成串（缺 / null ⇒ `''`），`tags` / `zhaihao_alts` 取字符串数组。
- * @param {object} row 上游行（或本地 `xiai_persons` 行的同形投影，见 `localIndexRowOf`）
+ * 索引**年份**归一（**逐字同 `card-api/lib/ops.js::asYear`**）：可解析成有限数字就归一成
+ * 数字（库里有 int 也有 `'1930'` 这种字符串），缺 / 空 / 坏 ⇒ **`0`**。
+ *
+ * 为什么是 `0` 而不是 `null`：上游 `getIndex` 的缺值口径就是 `0`（数据层 0 占位），
+ * 读面**两条路必须同形** —— 主路给 `0`、降级路给 `null` 就是类型分叉（number vs null），
+ * 消费方每处都得写两套判空。**与写面的 `yearOf` 不是同一把尺**（写面只送正整数、否则
+ * `null` ⇒ 不覆盖既有值；读面是投影，必须与上游逐键同形）。
+ * @param {*} value 原始年份（number / 数字串 / null / 缺）
+ * @returns {number} 年份数字；不可解析 ⇒ `0`
+ */
+function asYear(value) {
+  if (value === null || value === undefined || value === '') return 0
+  const n = Number(value)
+  return Number.isFinite(n) ? n : 0
+}
+
+/**
+ * 把上游索引行收成**封闭键面**（基 12 键；`includeBiehao` 再 2 键）。
+ * 值不做业务改写：文本键 trim 成串（缺 / null ⇒ `''`），`tags` / `zhaihao_alts` 取字符串数组，
+ * 两个年份键按 `asYear` 归一（缺 ⇒ `0`）。
+ * @param {object} row 上游行（或本地 `xiai_persons` 行的同形投影，见 `localPersonIndexRowOf`）
  * @param {boolean} includeBiehao 是否带別號两键
- * @returns {object} 10 或 12 键的行
+ * @returns {object} 12 或 14 键的行
  */
 function cardIndexRowOf(row, includeBiehao) {
   const src = row && typeof row === 'object' ? row : {}
@@ -620,6 +643,8 @@ function cardIndexRowOf(row, includeBiehao) {
     courtesy_name: text(src.courtesy_name),
     art_name: text(src.art_name),
     zhaihao: text(src.zhaihao),
+    birth_year: asYear(src.birth_year),
+    mature_year: asYear(src.mature_year),
     dynasty: text(src.dynasty),
     tags: stringsOf(src.tags),
     cbdb_id: text(src.cbdb_id)

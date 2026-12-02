@@ -2169,7 +2169,7 @@ async function authorTextFromFaceOf(db, face) {
  * `normalized` ＝ §3.82.1 五步归一形；候选元素**恰 7 键**、`matched_field` 封闭五值。
  *
  * **候选源（本单改口径）**＝ **CARD 索引** `getIndex({include_biehao:true})`（全量索引，
- * 进程内 60s 缓存；现盘 573 行 / 别号面 12 键），**CARD 不可用 ⇒ 本地 `xiai_persons` 降级**
+ * 进程内 60s 缓存；现盘 573 行 / 别号面 14 键），**CARD 不可用 ⇒ 本地 `xiai_persons` 降级**
  * （`personMatchSourceOf`）。
  * ∴ 候选的 `person_id` 是 **CARD 主库编号**（九位；本地镜像未回填 `card_id` 的行才回本地编号）。
  * `is_current` 仍按「该印面现存的 `author_person_id`」判 —— 旧形态 `PR…` 会先经本地
@@ -2596,7 +2596,7 @@ async function ensureSealLinkOf(db, target, at, prefetched) {
  * 键面（冻结）：
  *   · `listPersonCards` 载荷封闭**恰 1 键** `{include_biehao?: boolean}`（非布尔 ⇒ `INVALID_VALUE`）；
  *     回包恰 4 键 `{ok, generated_at, count, rows}`；降级轮回**恰 5 键**（＋ `source`）；
- *     每行**基 10 键**、`include_biehao:true` 时**12 键**（＋ `biehao_text` / `zhaihao_alts`）。
+ *     每行**基 12 键**、`include_biehao:true` 时**14 键**（＋ `biehao_text` / `zhaihao_alts`）。
  *   · `getPersonCard` 载荷封闭**恰 1 键** `{person_id}`（非空字符串、≤ 32 字）；
  *     回包恰 2 键 `{ok, person}`；降级轮回**恰 3 键**（＋ `source`）。
  *     `person` 面：CARD 可用 ⇒ **上游全字段原样**；降级 ⇒ 本地行按 CARD 可写字段面投影
@@ -2649,7 +2649,7 @@ function textsOfValue(value) {
 }
 
 /**
- * 本地 `xiai_persons` 行 ⇒ **CARD 索引同形行**（10 键；`includeBiehao` 时 12 键）。
+ * 本地 `xiai_persons` 行 ⇒ **CARD 索引同形行**（12 键；`includeBiehao` 时 14 键）。
  *
  * 取键顺序（**新真源优先、旧数组兼容**，与 `src/data/cloudbase.js::normalizePersonRow`
  * 的兼容口径同向，本处只读不写）：
@@ -2658,10 +2658,13 @@ function textsOfValue(value) {
  *   · `name` ⇐ 姓＋名 → `name_full` → `courtesy_name` → `art_name`；
  *   · `courtesy_name` / `art_name` / `zhaihao` / `dynasty` / `cbdb_id` ⇐ 同名单值键，
  *     缺则回落旧数组首项（`courtesy_names[0]` / `art_names[0]`）；
+ *   · `birth_year` / `mature_year` ⇐ 同名键（本地镜像有值就**带值**；缺 / 空 ⇒ 由
+ *     `cardApi.cardIndexRowOf` 的 `asYear` 归一成 **`0`** —— 与 CARD 主路**同一把尺**，
+ *     不做「主路 0 / 降级 `null`」的分叉）；
  *   · `biehao_text` ⇐ 同名键；缺则 `art_names[1..]` ＋ `alias_names` 以换行拼接（旧形态）。
  * @param {object} row 本地印人行
  * @param {boolean} includeBiehao 是否带別號两键
- * @returns {object} 10 或 12 键的行（**与 CARD 路逐键同形**）
+ * @returns {object} 12 或 14 键的行（**与 CARD 路逐键同形**）
  */
 function localPersonIndexRowOf(row, includeBiehao) {
   const src = row && typeof row === 'object' ? row : {}
@@ -2681,6 +2684,8 @@ function localPersonIndexRowOf(row, includeBiehao) {
     courtesy_name: courtesyName,
     art_name: artName,
     zhaihao,
+    birth_year: src.birth_year,
+    mature_year: src.mature_year,
     dynasty: text(src.dynasty),
     tags: textsOfValue(src.tags),
     cbdb_id: text(src.cbdb_id)
@@ -2757,7 +2762,7 @@ async function cardIdOfLocalPerson(db, localId) {
  *
  * 载荷封闭恰 1 键 `{include_biehao?}`（非布尔 ⇒ `INVALID_VALUE`，零读）。
  * 回包：CARD 路恰 4 键 `{ok, generated_at, count, rows}`；降级路恰 5 键（＋`source`）。
- * 行面：基 10 键（`PERSON_CARD_ROW_KEYS`）；`include_biehao:true` 再带
+ * 行面：基 12 键（`PERSON_CARD_ROW_KEYS`）；`include_biehao:true` 再带
  * `biehao_text` / `zhaihao_alts`（CARD 侧別號最占体积 ⇒ 按需取；名录首屏不带、搜索面才带）。
  * @param {object} [payload] 封闭 1 键
  * @returns {Promise<object>} 见上（失败恰 3 键 `{ok:false, reason, message}`）

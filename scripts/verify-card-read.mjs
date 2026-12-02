@@ -10,11 +10,14 @@
  *
  * 断言面（十三组；每条可机械判负）：
  *   R0. 冻结键面逐字：`PUBLIC_OPS` 恰 9 成员；两个新 op 的载荷 / 回包键面（1 / 4 / 1 / 2）；
- *       索引行基面 10 键 ＋ 別號追加 2 键；`source` 字面值 `local-fallback`。
- *   R1. `listPersonCards` **CARD 路**：573 行 × 10 键、回包恰 4 键（**无 `source`**）、
- *       `count === rows.length`、`generated_at` 即上游值（**零写**）。
- *   R2. `include_biehao:true` ⇒ 行 **12 键**（＋ `biehao_text` / `zhaihao_alts`），別號原文在。
- *   R3. **CARD 超时（abort）** ⇒ 降级本地：570 行、10 键、`source:'local-fallback'`、
+ *       索引行基面 **12 键** ＋ 別號追加 2 键；`source` 字面值 `local-fallback`。
+ *   R1. `listPersonCards` **CARD 路**：573 行 × **12 键**、回包恰 4 键（**无 `source`**）、
+ *       `count === rows.length`、`generated_at` 即上游值（**零写**）；
+ *       **R1b（本单新增）**：索引行**必含 `birth_year` / `mature_year` 两键**（缺一即红）、
+ *       值恒为**数字**（缺值 `0`），赵之谦行 `birth_year = 1829`。
+ *   R2. `include_biehao:true` ⇒ 行 **14 键**（基 12 ＋ `biehao_text` / `zhaihao_alts`），別號原文在。
+ *   R3. **CARD 超时（abort）** ⇒ 降级本地：570 行、**12 键**（与主路**逐键同形**，
+ *       两个年份键同样在场、值为数字）、`source:'local-fallback'`、
  *       回包恰 5 键（**不冒充 CARD 结果、不回空数组冒充成功**）。
  *   R4. `getPersonCard({person_id:'PR000000310'})` ⇒ **本地编号经 `card_id` 映射**命中赵之谦
  *       （`courtesy_name` ＝ `撝叔`），回包恰 2 键。
@@ -312,7 +315,7 @@ const getPersonCalls = () => fakeCard.state.calls.filter((call) => call.op === '
 /* ===========================================================================
    R0：冻结键面逐字（唯一真源；直接引用被测件导出）
    =========================================================================== */
-section('R0', '冻结键面：PUBLIC_OPS 恰 9 ／ 两 op 载荷与回包 ／ 索引行 10＋2 键')
+section('R0', '冻结键面：PUBLIC_OPS 恰 9 ／ 两 op 载荷与回包 ／ 索引行 12＋2 键')
 {
   const publicKeys = Object.keys(sealCards.PUBLIC_OPS)
   check('R0', '`PUBLIC_OPS` **恰 9 成员**（listSealCards / suggestAuthors / listPersonCards / getPersonCard / catalogStats / listSealCovers / listSealImages〔v1.130 新增：搜索结果页影像瀑布流，恒零写〕/ listSealPhotos〔2026-11-27 實物照片只读列表，恒零写、只回可见行〕/ catalogStatsExtra〔本单：页头统计行增量计数，恒零写〕，皆函数）', {
@@ -324,12 +327,14 @@ section('R0', '冻结键面：PUBLIC_OPS 恰 9 ／ 两 op 载荷与回包 ／ �
     keys: sorted(publicKeys),
     types: sorted(publicKeys.map((key) => typeof sealCards.PUBLIC_OPS[key]))
   })
-  check('R0b', '两个新 op 的载荷 / 回包键面逐字（1 / 4 ／ 1 / 2）＋ 索引行 10 键 ＋ 別號 2 键 ＋ 降级字面值', {
+  check('R0b', '两个新 op 的载荷 / 回包键面逐字（1 / 4 ／ 1 / 2）＋ 索引行 12 键（含 `birth_year` / `mature_year`）＋ 別號 2 键 ＋ 降级字面值', {
     listAllowed: ['include_biehao'],
     listSuccess: ['count', 'generated_at', 'ok', 'rows'],
     getAllowed: ['person_id'],
     getSuccess: ['ok', 'person'],
-    rowKeys: ['art_name', 'cbdb_id', 'courtesy_name', 'dynasty', 'family_name', 'given_name', 'name', 'person_id', 'tags', 'zhaihao'],
+    rowKeys: ['art_name', 'birth_year', 'cbdb_id', 'courtesy_name', 'dynasty', 'family_name', 'given_name', 'mature_year', 'name', 'person_id', 'tags', 'zhaihao'],
+    rowKeyCount: 12,
+    yearKeysAfterZhaihao: ['birth_year', 'mature_year'],
     biehaoKeys: ['biehao_text', 'zhaihao_alts'],
     fallback: 'local-fallback'
   }, {
@@ -338,29 +343,35 @@ section('R0', '冻结键面：PUBLIC_OPS 恰 9 ／ 两 op 载荷与回包 ／ �
     getAllowed: sorted(sealCards.GET_PERSON_CARD_ALLOWED_KEYS),
     getSuccess: sorted(sealCards.GET_PERSON_CARD_SUCCESS_KEYS),
     rowKeys: sorted(sealCards.PERSON_CARD_ROW_KEYS),
+    rowKeyCount: sealCards.PERSON_CARD_ROW_KEYS.length,
+    /* 顺序与 CARD `INDEX_FIELDS` 一致：两键**紧贴 `zhaihao` 之后**（便于与上游逐行对拍）。 */
+    yearKeysAfterZhaihao: sealCards.PERSON_CARD_ROW_KEYS.slice(
+      sealCards.PERSON_CARD_ROW_KEYS.indexOf('zhaihao') + 1,
+      sealCards.PERSON_CARD_ROW_KEYS.indexOf('zhaihao') + 3
+    ),
     biehaoKeys: sorted(sealCards.PERSON_CARD_BIEHAO_KEYS),
     fallback: sealCards.PERSON_CARD_SOURCE_LOCAL
   })
 }
 
 /* ===========================================================================
-   R1：listPersonCards —— CARD 路（573 行 × 10 键、回包恰 4 键、无 source）
+   R1：listPersonCards —— CARD 路（573 行 × 12 键、回包恰 4 键、无 source）
    =========================================================================== */
-section('R1', 'listPersonCards（CARD 路）：573 行 × 10 键、count 与 rows 同尺、零写')
+section('R1', 'listPersonCards（CARD 路）：573 行 × 12 键、count 与 rows 同尺、零写')
 let writesBefore = store.stats.writes.length
 {
   fakeCard.setMode('ok')
   cardApi.resetCardIndexCache()
   const reply = await publicCall('listPersonCards')
   const rows = Array.isArray(reply.rows) ? reply.rows : []
-  check('R1', '`listPersonCards` **CARD 路**：573 行、每行**恰 10 键**、回包**恰 4 键**（**无 `source`**）、`generated_at` 即上游值', {
+  check('R1', '`listPersonCards` **CARD 路**：573 行、每行**恰 12 键**、回包**恰 4 键**（**无 `source`**）、`generated_at` 即上游值', {
     keys: 'count,generated_at,ok,rows',
     ok: true,
     generatedAt: '2026-11-13T00:00:00.000Z',
     count: 573,
     rowCount: 573,
     countEqualsRows: true,
-    rowShapes: ['art_name,cbdb_id,courtesy_name,dynasty,family_name,given_name,name,person_id,tags,zhaihao']
+    rowShapes: ['art_name,birth_year,cbdb_id,courtesy_name,dynasty,family_name,given_name,mature_year,name,person_id,tags,zhaihao']
   }, {
     keys: shapeOf(reply),
     ok: reply.ok,
@@ -370,20 +381,37 @@ let writesBefore = store.stats.writes.length
     countEqualsRows: reply.count === rows.length,
     rowShapes: [...new Set(rows.map((row) => shapeOf(row)))]
   })
+  /* **R1b（本单新增）**：索引行**必含 `birth_year` / `mature_year` 两键** —— 缺一即红。
+     两键是 CARD `getIndex` v1.155 的新增投影（前端 S3 派生朝代的原料）；本步只放行读面，
+     任何一路（含降级）把键裁掉 ⇒ 这里当场判负。值恒为**数字**（缺值 `0`，不给 `null`）。 */
+  const zhao = rows.find((row) => row.person_id === ZHAO_CARD_ID) || null
+  check('R1b', '**索引行必含 `birth_year` / `mature_year` 两键**（573 行逐行、缺一即红）、值恒为数字（缺值 0）、赵之谦行 `birth_year=1829` / `mature_year=0`', {
+    rowsWithBothKeys: 573,
+    rowsMissingAnyKey: 0,
+    valuesAllNumbers: true,
+    zhaoBirthYear: 1829,
+    zhaoMatureYear: 0
+  }, {
+    rowsWithBothKeys: rows.filter((row) => Object.prototype.hasOwnProperty.call(row, 'birth_year') && Object.prototype.hasOwnProperty.call(row, 'mature_year')).length,
+    rowsMissingAnyKey: rows.filter((row) => !Object.prototype.hasOwnProperty.call(row, 'birth_year') || !Object.prototype.hasOwnProperty.call(row, 'mature_year')).length,
+    valuesAllNumbers: rows.every((row) => typeof row.birth_year === 'number' && typeof row.mature_year === 'number'),
+    zhaoBirthYear: zhao && zhao.birth_year,
+    zhaoMatureYear: zhao && zhao.mature_year
+  })
 }
 
 /* ===========================================================================
-   R2：include_biehao:true ⇒ 12 键（別號原文字段在位）
+   R2：include_biehao:true ⇒ 14 键（別號原文字段在位）
    =========================================================================== */
-section('R2', 'include_biehao:true ⇒ 行 12 键（biehao_text / zhaihao_alts）＋ 別號原文')
+section('R2', 'include_biehao:true ⇒ 行 14 键（biehao_text / zhaihao_alts）＋ 別號原文')
 {
   const reply = await publicCall('listPersonCards', { include_biehao: true })
   const rows = Array.isArray(reply.rows) ? reply.rows : []
   const zhao = rows.find((row) => row.person_id === ZHAO_CARD_ID) || null
-  check('R2', '`include_biehao:true` ⇒ 每行 **12 键**（基 10 ＋ `biehao_text` / `zhaihao_alts`）、赵之谦行的別號原文为 `冷君\\n憨寮`', {
+  check('R2', '`include_biehao:true` ⇒ 每行 **14 键**（基 12 ＋ `biehao_text` / `zhaihao_alts`）、赵之谦行的別號原文为 `冷君\\n憨寮`', {
     keys: 'count,generated_at,ok,rows',
     count: 573,
-    rowKeyCount: 12,
+    rowKeyCount: 14,
     zhaoBiehao: '冷君\n憨寮',
     zhaoZhaihaoAlts: ['勇廬']
   }, {
@@ -396,7 +424,7 @@ section('R2', 'include_biehao:true ⇒ 行 12 键（biehao_text / zhaihao_alts�
 }
 
 /* ===========================================================================
-   R3：CARD 超时 ⇒ 降级本地（570 行、10 键、source:'local-fallback'、恰 5 键）
+   R3：CARD 超时 ⇒ 降级本地（570 行、12 键＝与主路逐键同形、source:'local-fallback'、恰 5 键）
    =========================================================================== */
 section('R3', 'CARD 超时（abort）⇒ 降级本地 570 行 ＋ source="local-fallback"（不冒充 CARD）')
 {
@@ -404,14 +432,18 @@ section('R3', 'CARD 超时（abort）⇒ 降级本地 570 行 ＋ source="local-
   cardApi.resetCardIndexCache()
   const reply = await publicCall('listPersonCards')
   const rows = Array.isArray(reply.rows) ? reply.rows : []
-  check('R3', '`listPersonCards` **CARD 超时** ⇒ 降级本地：**570 行 × 10 键**、回包**恰 5 键**（＋`source`）、`source="local-fallback"`、`count === rows.length`', {
+  check('R3', '`listPersonCards` **CARD 超时** ⇒ 降级本地：**570 行 × 12 键**（与主路**同形**：两个年份键在场、值为数字 `0` / 本地值）、回包**恰 5 键**（＋`source`）、`source="local-fallback"`、`count === rows.length`', {
     keys: 'count,generated_at,ok,rows,source',
     ok: true,
     source: 'local-fallback',
     count: 570,
     rowCount: 570,
     countEqualsRows: true,
-    rowShapes: ['art_name,cbdb_id,courtesy_name,dynasty,family_name,given_name,name,person_id,tags,zhaihao']
+    rowShapes: ['art_name,birth_year,cbdb_id,courtesy_name,dynasty,family_name,given_name,mature_year,name,person_id,tags,zhaihao'],
+    rowsWithBothYearKeys: 570,
+    yearValuesAllNumbers: true,
+    /* 本地镜像里赵之谦有 `birth_year: 1829` ⇒ 降级路**带值**；其余行缺 ⇒ `0`（不给 `null`）。 */
+    zhaoBirthYear: 1829
   }, {
     keys: shapeOf(reply),
     ok: reply.ok,
@@ -419,7 +451,10 @@ section('R3', 'CARD 超时（abort）⇒ 降级本地 570 行 ＋ source="local-
     count: reply.count,
     rowCount: rows.length,
     countEqualsRows: reply.count === rows.length,
-    rowShapes: [...new Set(rows.map((row) => shapeOf(row)))]
+    rowShapes: [...new Set(rows.map((row) => shapeOf(row)))],
+    rowsWithBothYearKeys: rows.filter((row) => Object.prototype.hasOwnProperty.call(row, 'birth_year') && Object.prototype.hasOwnProperty.call(row, 'mature_year')).length,
+    yearValuesAllNumbers: rows.every((row) => typeof row.birth_year === 'number' && typeof row.mature_year === 'number'),
+    zhaoBirthYear: ((rows.find((row) => row.person_id === ZHAO_CARD_ID) || {}).birth_year)
   })
   fakeCard.setMode('ok')
   cardApi.resetCardIndexCache()
