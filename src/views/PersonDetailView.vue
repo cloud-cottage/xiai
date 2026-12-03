@@ -544,7 +544,9 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
 
       <section v-if="person.hasProfile" class="panel person__panel">
         <div class="panel__body person__body">
-          <!-- 屬性三行（本單）：每行一個 flex 行容器，行內「屬性文案膠囊 ＋ 值」同基線；
+          <!-- 屬性三行（本單）：每行一個 flex 行容器，行內「字段名（普通小字）＋ 值膠囊」同基線；
+               字段名一律無底無框無圓角，**只有值才是膠囊**（單值 `.person__attr-value` 與多值
+               `.person__chip` 同一套形制、底色按行分三種淺色）。
                行內一項都缺 ⇒ 行容器 `v-if` 恆假 ⇒ **整行不渲染**；單項缺值 ⇒ 只不渲染那一項。
                取值鏈不變（`person.family / given / courtesy / courtesyAlts / art / zhaihao /
                zhaihaoAlts / biehaoLines`），鈎子一件不少。 -->
@@ -941,7 +943,8 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   min-width: 0;
 }
 
-/* 单项＝「属性文案胶囊 ＋ 值」同基线；值不包胶囊，文案与值的间距统一 `--s-2`。 */
+/* 单项＝「字段名 ＋ 值胶囊」同基线；字段名是普通小字（下一段），值才包胶囊，
+   二者间距统一 `--s-2`。 */
 .person__attr {
   display: flex;
   flex-wrap: wrap;
@@ -951,42 +954,58 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   min-width: 0;
 }
 
-/* 属性文案胶囊：浅底、圆角、**无边框**（`border: 0`）；底色由所在行的 token 派生（见下三段），
-   文字取 `--c-text` ⇒ 三套主题（宣纸 / 墨底 / 拓片）下都可读。 */
+/* 字段名（姓 / 名 / 字 / 別字 / 號 / 別號 / 齋號 / 別署齋號）＝ **普通小字**：
+   零背景色、零边框、零圆角（`background: transparent` / `border: 0` / `border-radius: 0`），
+   **不进**下三段的行底色 —— 底色只给值，字段名与值一眼分得开（不会「名字也是胶囊」）。
+   颜色取弱化文字 token，靠字重 + 字距与值区分；三套主题（宣纸 / 墨底 / 拓片）下都可读。 */
 .person__attr-label {
   display: inline-block;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--c-text-muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+
+/* 值胶囊：**单值与多值同一套形制** —— 同圆角（`--r-round` ＝ 999px）、同内边距、同字号、
+   同无边框（`border: 0` ⇒ `border-top-width: 0`）。
+   · 单值 `.person__attr-value`：姓 / 名 / 字 / 號 / 齋號；
+   · 多值 `.person__chip`：別字 / 別號 / 別署齋號（横向胶囊列、可换行，见 `.person__chips`）。
+   底色不在本规则里 —— 由所在行派生（见下三段）。`display: inline-block` 让 span 的内边距 /
+   圆角不吃进相邻文字（`li` 是 flex 项，会被块化成 block，形制不变）。 */
+.person__attr-value,
+.person__chip {
+  display: inline-block;
+  margin: 0;
   padding: 2px var(--s-3);
   border: 0;
   border-radius: var(--r-round);
   color: var(--c-text);
-  font-size: var(--t-xs);
-  letter-spacing: 0.08em;
-  white-space: nowrap;
-}
-
-.person__attr-value {
-  margin: 0;
   font-size: var(--t-lg);
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   overflow-wrap: anywhere;
 }
 
 /* 三种浅色：**只由既有 token 派生**，零新造色值（写法同 `PersonPicker.vue` —— 先落一条
    token 兜底，再叠 `color-mix`；不支持 `color-mix` 的浏览器自动丢弃后者、保留兜底）。
-   第 1 种＝朱红 10%；第 2 种＝金 14%；第 3 种＝墨灰 16% ⇒ 三行计算后背景各不相同。 */
-.person__attr-row--1 .person__attr-label,
+   第 1 种＝朱红 10%；第 2 种＝金 14%；第 3 种＝墨灰 16% ⇒ 三行计算后背景各不相同。
+   只作用在**值**（单值 + 多值胶囊）上；字段名无底，不在此列。 */
+.person__attr-row--1 .person__attr-value,
 .person__attr-row--1 .person__chip {
   background: var(--c-brand-soft);
   background: color-mix(in srgb, var(--c-brand) 10%, transparent);
 }
 
-.person__attr-row--2 .person__attr-label,
+.person__attr-row--2 .person__attr-value,
 .person__attr-row--2 .person__chip {
   background: var(--c-gold-soft);
   background: color-mix(in srgb, var(--c-gold) 14%, transparent);
 }
 
-.person__attr-row--3 .person__attr-label,
+.person__attr-row--3 .person__attr-value,
 .person__attr-row--3 .person__chip {
   background: var(--c-surface-sunken);
   background: color-mix(in srgb, var(--c-text-muted) 16%, transparent);
@@ -1001,17 +1020,9 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   list-style: none;
 }
 
-/* 多值胶囊列（別字 / 別號 / 別署齋號 同形）：与属性文案胶囊同款 —— 浅底、圆角、无边框；
-   底色随所在行（上三段），横向排、可换行。 */
-.person__chip {
-  padding: 2px var(--s-3);
-  border: 0;
-  border-radius: var(--r-round);
-  color: var(--c-text);
-  font-size: var(--t-sm);
-  letter-spacing: 0.04em;
-  overflow-wrap: anywhere;
-}
+/* 多值胶囊列（別字 / 別號 / 別署齋號 同形）：横向排、可换行；
+   胶囊形制（圆角 / 内边距 / 字号 / 无边框）与底色都由上面的 `.person__attr-value, .person__chip`
+   共用规则 + 行底色三段给出 —— 单值与多值**同一套**，此处不另立第二套。 */
 
 .person__prose {
   font-size: var(--t-sm);
