@@ -1390,10 +1390,22 @@ function markableOf(face) {
  * `display_name` → 未命中 ⇒ 旧 `author` 自由文本 → 皆空 ⇒「佚名」），其余行沿用系统选中值
  * `item.display`。与卡片 / 导出 / 文本导出**同一单点**（`corrections.resolveAuthorDisplayName`
  * ——真源仍是数据层 `resolveAuthorName`），**不另写第二套名表**。
+ * **作者格的链接另走同链的编号读面**（`authorPersonCodeOf` ⇒ `corrections.resolveAuthorPersonCode`）：
+ * 只决定「渲染成印人详情 `<RouterLink>` 还是纯文本」，**不改本函数返回的文字**。
  */
 function detailDisplayOf(face, item) {
   if (item && item.key === 'author') return corrections.resolveAuthorDisplayName(face) || '佚名'
   return item.display || '未著錄'
+}
+
+/**
+ * 属性表作者格的**印人详情编号**（单点 `corrections.resolveAuthorPersonCode`，与
+ * `detailDisplayOf` 同一条归一链）：解析到正式 `code`（如 `PR000000310`）⇒ 作者名渲染成
+ * 指向印人详情页的 `<RouterLink>`；`''` ⇒ 保持纯文本（「佚名」等一律不可点）。
+ * **不自拼编号、不建第二套人名表**；解析不到就是 `''`，由模板的 `v-if` 决定零链接。
+ */
+function authorPersonCodeOf(face) {
+  return corrections.resolveAuthorPersonCode(face)
 }
 
 /* ============================================================================
@@ -3905,7 +3917,21 @@ async function onImageBookChange(imageId, event) {
               @click="openAttrDetail(face, item)"
             >
               <span class="attr-row__label">{{ item.label }}</span>
-              <span class="attr-row__value">{{ detailDisplayOf(face, item) }}</span>
+              <!-- **作者 → 印人详情链接（本单）**：解析到正式印人编号才出链（钩子
+                   `data-seal-author-link` **只在有链接时进 DOM** ⇒ 解析不到 /「佚名」＝ 零命中、
+                   仍是纯文本）；链接**不抢主体**：沿用所在格文字色、默认无下划线（样式段
+                   `.attr-row__value a[data-seal-author-link]`），hover / 聚焦才浮现。
+                   `@click.stop` ⇒ 点名字只跳转，不顺带打开本行的屬性詳情框。 -->
+              <span class="attr-row__value">
+                <RouterLink
+                  v-if="item.key === 'author' && authorPersonCodeOf(face)"
+                  class="attr-row__author-link"
+                  data-seal-author-link
+                  :to="{ name: 'personDetail', params: { code: authorPersonCodeOf(face) } }"
+                  @click.stop
+                >{{ detailDisplayOf(face, item) }}</RouterLink>
+                <template v-else>{{ detailDisplayOf(face, item) }}</template>
+              </span>
             </button>
             <span class="attr-row__actions">
               <!-- **校驗作者（原有能力，原位保留）**：作者行旁的入口（钩子 `data-author-verify`）。
@@ -5444,6 +5470,20 @@ async function onImageBookChange(imageId, event) {
   color: var(--c-text);
   font-size: var(--t-sm);
   overflow-wrap: anywhere;
+}
+
+/* **作者 → 印人详情链接（本单）**：链接**不抢主体** —— `color: inherit` 沿用所在格文字色
+   （＝既有 `--c-text`，不另起一个链接色令牌）、默认 `text-decoration: none`（与全站 `a` 同基线），
+   只在 hover / 键盘聚焦时浮现下划线；命中与否由模板 `v-if`（`data-seal-author-link`）决定，
+   本规则不参与判定。 */
+.attr-row__value a[data-seal-author-link] {
+  color: inherit;
+  text-decoration: none;
+}
+
+.attr-row__value a[data-seal-author-link]:hover,
+.attr-row__value a[data-seal-author-link]:focus-visible {
+  text-decoration: underline;
 }
 
 .attr-row__actions {

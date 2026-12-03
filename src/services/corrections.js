@@ -25,6 +25,10 @@ import {
   /* **印人（person-model §4.1）**：作者显示名解析单点（`resolveAuthorName`）＋ 引用值域门
      所用的存在性判定（`personExistsById`）。**不在此另立第二套名表**。 */
   resolveAuthorName,
+  /* **作者 → 正式印人编号（本单）**：`resolveAuthorPersonCode` 的数据层单点
+     （与 `resolveAuthorName` 同一把值域门、同一顺序；本文件只做引用并入的转发，
+     **不另立第二套编号表、不自拼 `PR`**）。 */
+  resolveAuthorPersonCode as dataResolveAuthorPersonCode,
   personExistsById,
   listPublicCorrectionRows,
   listPublicCorrectionMirrorRows,
@@ -1016,6 +1020,28 @@ export function resolveAuthorDisplayName(row) {
   }
   const merged = acceptedRef ? { ...(row || {}), author_person_id: acceptedRef } : row
   return resolveAuthorName(merged)
+}
+
+/**
+ * **作者 → 印人详情编号（单点转发；与 `resolveAuthorDisplayName` 同链）**：
+ *   归一入口逐字同 `resolveAuthorDisplayName` —— 先按**引用型**并入已采纳的 `author` 勘误值
+ *   （采纳值本身是一个 `author_person_id`，§4.2），再交数据层单点
+ *   `data/db.js::resolveAuthorPersonCode`（同一把值域门、同一顺序）取正式编号。
+ * **只转发、不另立第二套编号表**：命中 ⇒ `PR000000310` 这种形式；未命中 / `tmp-` 暂存行 /
+ * 无 `author_person_id` ⇒ `''`；**不自拼 `PR` ＋ 补零**。
+ * 用途：视图据此决定作者名**是否渲染成印人详情链接**（`''` ⇒ 纯文本，含「佚名」）。
+ * @param {object|null} row 印面 / 印章行（视图模型）
+ * @returns {string} 正式印人编号（`PR` ＋ 9 位）或 `''`（**永不抛、不编造**）
+ */
+export function resolveAuthorPersonCode(row) {
+  const face = faceTargetOf(row)
+  let acceptedRef = ''
+  if (face) {
+    const item = resolveMarkable(face).find((meta) => meta.key === 'author')
+    if (item && item.source === 'CORRECTION') acceptedRef = String(item.display || '').trim()
+  }
+  const merged = acceptedRef ? { ...(row || {}), author_person_id: acceptedRef } : row
+  return dataResolveAuthorPersonCode(merged)
 }
 
 /** 由任意行形态推断「用于汇总的印面」（只读；认不出 ⇒ `null`）。 */

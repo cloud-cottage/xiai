@@ -2824,6 +2824,45 @@ export function resolveAuthorName(row) {
   return hasText(legacy) ? String(legacy) : '佚名'
 }
 
+/** **正式印人编号形态**（`PR` ＋ 9 位）：只用来**校验**已存在的 `code`，**绝不用于拼号**。 */
+const PERSON_CODE_PATTERN = /^PR\d{9}$/
+
+/**
+ * **作者 → 正式印人编号 `code`（§4.1 同链的第二读面｜单点）**：
+ *   与 `resolveAuthorName` **同一套归一链** —— 同一把值域门 `AUTHOR_PERSON_REF_PATTERN`、
+ *   同一顺序（先 `author_card_id` 再 `author_person_id`、先过门再取行），**只是取的不是名字、
+ *   而是该印人的正式编号**：命中本地印人行 ⇒ 该行 `code`（形如 `PR000000310`）。
+ *   · **编号真源是本地 `xiai_persons` 行的 `code`**（CARD 索引行只有九位 `person_id`、
+ *     没有 `code` ⇒ 索引命中也必须回到本地行才拿得到编号；`card_id` 与 `code` 是同一条行
+ *     的两个定位键，`personById` 三键同认）；
+ *   · **未命中 / `tmp-` 暂存行 / 无引用 / `code` 非正式形态 ⇒ 一律 `''`**
+ *     （`''` ＝「没有可跳的正式编号」，调用方据此**不渲染链接**）；
+ *   · **不得自己拼 `PR` ＋ 补零**：发号只在服务端（见 `nextPersonCode` 头注的硬口径），
+ *     前端拼出来的号是「本地有行、云端没有」的幻影编号。
+ * **解析恰一处、零第二套编号表**；`services/corrections.js::resolveAuthorPersonCode`
+ * 只做「已采纳作者勘误按引用型并入」的转发，不另写查找逻辑。
+ * @param {object|null} row 印面行 / 印章行 / 卡片行（带可空 `author_card_id`、`author_person_id`）
+ * @returns {string} 正式印人编号（`PR` ＋ 9 位）；解析不到 ⇒ `''`（**永不抛、不编造**）
+ */
+export function resolveAuthorPersonCode(row) {
+  const rawCardId = row ? row.author_card_id : ''
+  const cardId = rawCardId === null || rawCardId === undefined ? '' : String(rawCardId).trim()
+  const pid = row ? row.author_person_id : ''
+  const personId = pid === null || pid === undefined ? '' : String(pid).trim()
+  /* 与 `resolveAuthorName` **同序同门**：`author_card_id` → `author_person_id`；门不过 ⇒ 不取行。 */
+  const refs = [cardId, personId].filter((id) => id !== '' && AUTHOR_PERSON_REF_PATTERN.test(id))
+  for (const ref of refs) {
+    const person = personById(ref)
+    if (!person) continue
+    const code = person.code === null || person.code === undefined ? '' : String(person.code).trim()
+    /* 形态不成立（空 / 残缺）⇒ 当作没有这个编号，继续下一键；**不补零、不改写**。 */
+    if (PERSON_CODE_PATTERN.test(code)) return code
+    const fallbackId = person.id === null || person.id === undefined ? '' : String(person.id).trim()
+    if (PERSON_CODE_PATTERN.test(fallbackId)) return fallbackId
+  }
+  return ''
+}
+
 /**
  * 由既有印人行派生**下一个印人编号**：`PR` ＋ 9 位零填充（跳过已占用；只认 `^PR\d{9}$`）。
  *
