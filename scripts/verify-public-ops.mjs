@@ -590,7 +590,9 @@ section('P4', 'suggestAuthors：回包恰 4 键 / 候选恰 7 键 / matched_fiel
     top: {
       person_id: '900000001',
       display_name: '王文',
-      dynasty: '清',
+      /* **S4-C**：候选面的 `dynasty` 恒空串 —— 索引 / 快照候选面已去该键（12 → 11），
+         快照 `attrs` 里残留的 `清` 被收面时剔除 ⇒ 派生不出朝代（原期望 `'清'` 作废）。 */
+      dynasty: '',
       matched_field: 'name',
       matched_value: '王文',
       score: 100,

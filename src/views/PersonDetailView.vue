@@ -491,19 +491,10 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
             :title="`成熟年代 ${matureYearRaw}`"
           >{{ maturePeriod }}</span>
         </div>
-        <!-- 頁首事實項（本單）：「朝代」**整項退場**（連 `dt` 與對應的 `dd` 鈎子一起，頁首零命中）；
-             「姓 / 名」新增在最前（取值鏈單點 `personCards.js::personFamilyNameOf` /
-             `personGivenNameOf`：繁體面優先、缺值**整項不渲染**，不顯空 `dd`、不顯「—」）。
-             四項皆缺 ⇒ `v-if` 恆假 ⇒ **整個 `dl` 不渲染**（不留空盒留白）。 -->
-        <dl v-if="person.family || person.given || person.cbdbId || person.code" class="person__facts">
-          <div v-if="person.family" class="person__fact">
-            <dt>姓</dt>
-            <dd data-person-family>{{ person.family }}</dd>
-          </div>
-          <div v-if="person.given" class="person__fact">
-            <dt>名</dt>
-            <dd data-person-given>{{ person.given }}</dd>
-          </div>
+        <!-- 頁首事實項（本單）：「朝代」整項退場（連 `dt` 與對應的 `dd` 鈎子一起，頁首零命中）；
+             「姓 / 名」**移出頁首**（改入下方屬性區第一行的膠囊列，取值鏈不變）⇒ 頁首只留
+             編號兩項。兩項皆缺 ⇒ `v-if` 恆假 ⇒ **整個 `dl` 不渲染**（不留空盒留白）。 -->
+        <dl v-if="person.cbdbId || person.code" class="person__facts">
           <div v-if="person.cbdbId" class="person__fact">
             <dt>CBDB 編號</dt>
             <dd data-person-cbdb>{{ person.cbdbId }}</dd>
@@ -553,46 +544,77 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
 
       <section v-if="person.hasProfile" class="panel person__panel">
         <div class="panel__body person__body">
-          <!-- 字 -->
-          <div v-if="person.courtesy" class="person__field" data-field="courtesy">
-            <p class="person__key">字</p>
-            <p class="person__value" data-person-courtesy>{{ person.courtesy }}</p>
+          <!-- 屬性三行（本單）：每行一個 flex 行容器，行內「屬性文案膠囊 ＋ 值」同基線；
+               行內一項都缺 ⇒ 行容器 `v-if` 恆假 ⇒ **整行不渲染**；單項缺值 ⇒ 只不渲染那一項。
+               取值鏈不變（`person.family / given / courtesy / courtesyAlts / art / zhaihao /
+               zhaihaoAlts / biehaoLines`），鈎子一件不少。 -->
+
+          <!-- 第一行：姓 / 名 / 字 / 別字 —— 膠囊第 1 種淺色 -->
+          <div
+            v-if="person.family || person.given || person.courtesy || person.courtesyAlts.length"
+            class="person__attr-row person__attr-row--1"
+            data-field="name-courtesy"
+          >
+            <p v-if="person.family" class="person__attr" data-field="family">
+              <span class="person__attr-label">姓</span>
+              <span class="person__attr-value" data-person-family>{{ person.family }}</span>
+            </p>
+            <p v-if="person.given" class="person__attr" data-field="given">
+              <span class="person__attr-label">名</span>
+              <span class="person__attr-value" data-person-given>{{ person.given }}</span>
+            </p>
+            <p v-if="person.courtesy" class="person__attr" data-field="courtesy">
+              <span class="person__attr-label">字</span>
+              <span class="person__attr-value" data-person-courtesy>{{ person.courtesy }}</span>
+            </p>
+            <div v-if="person.courtesyAlts.length" class="person__attr" data-field="courtesy-alts">
+              <span class="person__attr-label">別字</span>
+              <ul class="person__chips" data-person-courtesy-alts>
+                <li v-for="alt in person.courtesyAlts" :key="alt" class="person__chip">{{ alt }}</li>
+              </ul>
+            </div>
           </div>
 
-          <!-- 別字（chip） -->
-          <div v-if="person.courtesyAlts.length" class="person__field" data-field="courtesy-alts">
-            <p class="person__key">別字</p>
-            <ul class="person__chips" data-person-courtesy-alts>
-              <li v-for="alt in person.courtesyAlts" :key="alt" class="person__chip">{{ alt }}</li>
-            </ul>
+          <!-- 第二行：號 / 別號 —— 膠囊第 2 種淺色；別號與「別字」同形（橫向膠囊列、可換行；
+               `／` 原樣保留、`#待核` 行已在 `biehaoLinesOf` 剔除，過濾邏輯不動）。 -->
+          <div
+            v-if="person.art || person.biehaoLines.length"
+            class="person__attr-row person__attr-row--2"
+            data-field="art-biehao"
+          >
+            <p v-if="person.art" class="person__attr" data-field="art">
+              <span class="person__attr-label">號</span>
+              <span class="person__attr-value" data-person-art>{{ person.art }}</span>
+            </p>
+            <div v-if="person.biehaoLines.length" class="person__attr" data-field="biehao">
+              <span class="person__attr-label">別號</span>
+              <ul class="person__chips" data-person-biehao>
+                <li
+                  v-for="(line, index) in person.biehaoLines"
+                  :key="index"
+                  class="person__chip"
+                  data-biehao-line
+                >{{ line }}</li>
+              </ul>
+            </div>
           </div>
 
-          <!-- 號 -->
-          <div v-if="person.art" class="person__field" data-field="art">
-            <p class="person__key">號</p>
-            <p class="person__value" data-person-art>{{ person.art }}</p>
-          </div>
-
-          <!-- 齋號 -->
-          <div v-if="person.zhaihao" class="person__field" data-field="zhaihao">
-            <p class="person__key">齋號</p>
-            <p class="person__value" data-person-zhaihao>{{ person.zhaihao }}</p>
-          </div>
-
-          <!-- 別署齋號（chip） -->
-          <div v-if="person.zhaihaoAlts.length" class="person__field" data-field="zhaihao-alts">
-            <p class="person__key">別署齋號</p>
-            <ul class="person__chips" data-person-zhaihao-alts>
-              <li v-for="alt in person.zhaihaoAlts" :key="alt" class="person__chip">{{ alt }}</li>
-            </ul>
-          </div>
-
-          <!-- 別號（按行；`／` 原樣保留，`#待核` 行已在 `biehaoLinesOf` 剔除） -->
-          <div v-if="person.biehaoLines.length" class="person__field person__field--wide" data-field="biehao">
-            <p class="person__key">別號</p>
-            <ul class="person__lines" data-person-biehao>
-              <li v-for="(line, index) in person.biehaoLines" :key="index" class="person__line" data-biehao-line>{{ line }}</li>
-            </ul>
+          <!-- 第三行：齋號 / 別署齋號 —— 膠囊第 3 種淺色 -->
+          <div
+            v-if="person.zhaihao || person.zhaihaoAlts.length"
+            class="person__attr-row person__attr-row--3"
+            data-field="zhaihao-row"
+          >
+            <p v-if="person.zhaihao" class="person__attr" data-field="zhaihao">
+              <span class="person__attr-label">齋號</span>
+              <span class="person__attr-value" data-person-zhaihao>{{ person.zhaihao }}</span>
+            </p>
+            <div v-if="person.zhaihaoAlts.length" class="person__attr" data-field="zhaihao-alts">
+              <span class="person__attr-label">別署齋號</span>
+              <ul class="person__chips" data-person-zhaihao-alts>
+                <li v-for="alt in person.zhaihaoAlts" :key="alt" class="person__chip">{{ alt }}</li>
+              </ul>
+            </div>
           </div>
         </div>
       </section>
@@ -905,11 +927,69 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   letter-spacing: 0.12em;
 }
 
-.person__value {
+/* ------------------------------ 屬性三行（姓 名 字 別字 / 號 別號 / 齋號 別署齋號） ------------------------------
+   行容器＝ `person__body` 网格里的**整行项**（`grid-column: 1 / -1`）；行内 flex ＋ 换行 ⇒
+   窄屏行内自己换行、胶囊不被挤压、不横向溢出。行内一项都没有 ⇒ 模板 `v-if` 恆假 ⇒ 整行不渲染。 */
+.person__attr-row {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  /* `flex-start` ⇒ 同一行内各项**顶端对齐**（同一 top ⇒ 视觉与测量上都确实同排）；
+     行内单项自己仍是「文案胶囊 ＋ 值」基线对齐（见 `.person__attr`）。 */
+  align-items: flex-start;
+  gap: var(--s-3) var(--s-5);
+  min-width: 0;
+}
+
+/* 单项＝「属性文案胶囊 ＋ 值」同基线；值不包胶囊，文案与值的间距统一 `--s-2`。 */
+.person__attr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2);
+  margin: 0;
+  min-width: 0;
+}
+
+/* 属性文案胶囊：浅底、圆角、**无边框**（`border: 0`）；底色由所在行的 token 派生（见下三段），
+   文字取 `--c-text` ⇒ 三套主题（宣纸 / 墨底 / 拓片）下都可读。 */
+.person__attr-label {
+  display: inline-block;
+  padding: 2px var(--s-3);
+  border: 0;
+  border-radius: var(--r-round);
+  color: var(--c-text);
+  font-size: var(--t-xs);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.person__attr-value {
   margin: 0;
   font-size: var(--t-lg);
   letter-spacing: 0.05em;
   overflow-wrap: anywhere;
+}
+
+/* 三种浅色：**只由既有 token 派生**，零新造色值（写法同 `PersonPicker.vue` —— 先落一条
+   token 兜底，再叠 `color-mix`；不支持 `color-mix` 的浏览器自动丢弃后者、保留兜底）。
+   第 1 种＝朱红 10%；第 2 种＝金 14%；第 3 种＝墨灰 16% ⇒ 三行计算后背景各不相同。 */
+.person__attr-row--1 .person__attr-label,
+.person__attr-row--1 .person__chip {
+  background: var(--c-brand-soft);
+  background: color-mix(in srgb, var(--c-brand) 10%, transparent);
+}
+
+.person__attr-row--2 .person__attr-label,
+.person__attr-row--2 .person__chip {
+  background: var(--c-gold-soft);
+  background: color-mix(in srgb, var(--c-gold) 14%, transparent);
+}
+
+.person__attr-row--3 .person__attr-label,
+.person__attr-row--3 .person__chip {
+  background: var(--c-surface-sunken);
+  background: color-mix(in srgb, var(--c-text-muted) 16%, transparent);
 }
 
 .person__chips {
@@ -921,33 +1001,16 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   list-style: none;
 }
 
+/* 多值胶囊列（別字 / 別號 / 別署齋號 同形）：与属性文案胶囊同款 —— 浅底、圆角、无边框；
+   底色随所在行（上三段），横向排、可换行。 */
 .person__chip {
-  padding: 2px var(--s-2);
-  border: 1px solid var(--slot-chip-line);
-  border-radius: var(--r-sm);
-  background: var(--slot-chip-bg);
-  color: var(--slot-chip-text);
+  padding: 2px var(--s-3);
+  border: 0;
+  border-radius: var(--r-round);
+  color: var(--c-text);
   font-size: var(--t-sm);
   letter-spacing: 0.04em;
   overflow-wrap: anywhere;
-}
-
-.person__lines {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.person__line {
-  padding: var(--s-1) 0;
-  border-bottom: 1px dashed var(--c-line);
-  font-size: var(--t-sm);
-  line-height: 1.8;
-  overflow-wrap: anywhere;
-}
-
-.person__line:last-child {
-  border-bottom: 0;
 }
 
 .person__prose {

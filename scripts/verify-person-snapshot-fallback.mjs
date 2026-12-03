@@ -12,8 +12,9 @@
  *   S1. **负对照（CARD 正常）**：`listPersonCards` 回包**无 `source` 键**
  *       （更不含 `source:'snapshot'`）、行数 ＝ CARD 行数（不是快照行数）。
  *   S2. **CARD 失败 ⇒ 快照**：回包**追加 `source:'snapshot'`**、行数 ＝ 快照行数、
- *       每行**恰 12 键**（与 CARD 路**逐键同形**）、两个年份键在场且值为数字、
- *       赵之謙行 `birth_year=1829` / `mature_year=0`（缺值补 `0`）。
+ *       每行**恰 11 键**（与 CARD 路**逐键同形**，**S4-C 索引面 12 → 11 去 `dynasty`**）、
+ *       两个年份键在场且值为数字、赵之謙行 `birth_year=1829` / `mature_year=0`（缺值补 `0`）；
+ *       **S2c（本单新增）**：快照 `attrs` 即使带 `dynasty`，输出行也**不得含该键**。
  *   S3. **`getPersonCard` CARD 失败 ⇒ 快照**：`source:'snapshot'` ＋ 恰 3 键 ＋
  *       `person` 全字段面（`courtesy_name` / `biography` 在场）。
  *   S4. **快照也缺 ⇒ 不抛**：快照集合为空 ⇒ `listPersonCards` 仍 `ok:true`
@@ -256,12 +257,11 @@ const emptyStore = createStore([])
 const fakeCard = installFakeCard(createFakeCard({ persons: cardRows }))
 
 const publicCall = (op, payload) => fn.main({ action: 'public', op, payload })
-const TWELVE_KEYS = [
+const ELEVEN_KEYS = [
   'art_name',
   'birth_year',
   'cbdb_id',
   'courtesy_name',
-  'dynasty',
   'family_name',
   'given_name',
   'mature_year',
@@ -298,23 +298,23 @@ section('S1', '负对照：CARD 正常 ⇒ 回包无 source、行数走 CARD（3
 }
 
 /* ===========================================================================
-   S2：CARD 失败 ⇒ 快照（`source:'snapshot'` ＋ 12 键面完整 ＋ 年份键同尺）
+   S2：CARD 失败 ⇒ 快照（`source:'snapshot'` ＋ 11 键面完整 ＋ 年份键同尺）
    =========================================================================== */
-section('S2', 'CARD 失败 ⇒ source="snapshot"、5 行、每行恰 12 键、年份键为数字')
+section('S2', 'CARD 失败 ⇒ source="snapshot"、5 行、每行恰 11 键、年份键为数字')
 {
   fakeCard.setMode('abort')
   cardApi.resetCardIndexCache()
   const reply = await publicCall('listPersonCards')
   const rows = Array.isArray(reply.rows) ? reply.rows : []
   const zhao = rows.find((row) => row.person_id === ZHAO_CARD_ID) || null
-  check('S2', '`listPersonCards`（CARD 超时）⇒ **`source="snapshot"`**、回包恰 5 键、**5 行 × 恰 12 键**（与 CARD 路逐键同形）、两个年份键在场且为数字、赵之謙 `birth_year=1829` / `mature_year=0`（快照缺键补 `0`）', {
+  check('S2', '`listPersonCards`（CARD 超时）⇒ **`source="snapshot"`**、回包恰 5 键、**5 行 × 恰 11 键**（与 CARD 路逐键同形，S4-C 索引面 12 → 11 去 `dynasty`）、两个年份键在场且为数字、赵之謙 `birth_year=1829` / `mature_year=0`（快照缺键补 `0`）', {
     keys: 'count,generated_at,ok,rows,source',
     ok: true,
     source: 'snapshot',
     count: 5,
     rowCount: 5,
     countEqualsRows: true,
-    rowShapes: ['art_name,birth_year,cbdb_id,courtesy_name,dynasty,family_name,given_name,mature_year,name,person_id,tags,zhaihao'],
+    rowShapes: ['art_name,birth_year,cbdb_id,courtesy_name,family_name,given_name,mature_year,name,person_id,tags,zhaihao'],
     rowsWithBothYearKeys: 5,
     yearValuesAllNumbers: true,
     zhaoBirthYear: 1829,
@@ -332,9 +332,23 @@ section('S2', 'CARD 失败 ⇒ source="snapshot"、5 行、每行恰 12 键、�
     zhaoBirthYear: zhao && zhao.birth_year,
     zhaoMatureYear: zhao && zhao.mature_year
   })
-  /* 12 键面**逐字**（不只看个数）：行键集合 ＝ 冻结表集合。 */
-  check('S2b', '降级行键面与 `PERSON_CARD_ROW_KEYS` **逐字同集合**（12 键、不多不少）', true,
-    rows.every((row) => shapeOf(row) === TWELVE_KEYS.slice().sort().join(',')))
+  /* 11 键面**逐字**（不只看个数）：行键集合 ＝ 冻结表集合。 */
+  check('S2b', '降级行键面与 `PERSON_CARD_ROW_KEYS` **逐字同集合**（11 键、不多不少）', true,
+    rows.every((row) => shapeOf(row) === ELEVEN_KEYS.slice().sort().join(',')))
+  /* **S2c（S4-C 新增）**：快照 `attrs` 逐字带 `dynasty`（夹具就是生产快照的真实形态 ——
+     `snapshot-persons.mjs` 落的是全量属性面、含朝代），但降级输出行**一个都不许透出**。 */
+  const zhaoSnapshotAttrs = (snapshotRows.find((row) => row._id === ZHAO_CARD_ID) || { attrs: {} }).attrs
+  check('S2c', '快照 `attrs` 即使带 `dynasty`（赵之謙夹具 ＝ `清`，与落盘快照同形）⇒ 降级输出行**不得含该键**（S4-C 索引面 12 → 11）', {
+    attrsHasKey: true,
+    attrsValue: '清',
+    rowsWithDynastyKey: 0,
+    rowKeyCount: 11
+  }, {
+    attrsHasKey: Object.prototype.hasOwnProperty.call(zhaoSnapshotAttrs, 'dynasty'),
+    attrsValue: zhaoSnapshotAttrs.dynasty,
+    rowsWithDynastyKey: rows.filter((row) => Object.prototype.hasOwnProperty.call(row, 'dynasty')).length,
+    rowKeyCount: rows.length > 0 ? Object.keys(rows[0]).length : -1
+  })
 }
 
 /* ===========================================================================

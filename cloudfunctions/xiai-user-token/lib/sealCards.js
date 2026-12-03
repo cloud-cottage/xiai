@@ -2169,7 +2169,7 @@ async function authorTextFromFaceOf(db, face) {
  * `normalized` ＝ §3.82.1 五步归一形；候选元素**恰 7 键**、`matched_field` 封闭五值。
  *
  * **候选源（本单改口径）**＝ **CARD 索引** `getIndex({include_biehao:true})`（全量索引，
- * 进程内 60s 缓存；现盘 573 行 / 别号面 14 键），**CARD 不可用 ⇒ 只读快照 `xiai_person_snapshots`
+ * 进程内 60s 缓存；现盘 573 行 / 别号面 13 键），**CARD 不可用 ⇒ 只读快照 `xiai_person_snapshots`
  * 降级**（`personMatchSourceOf`；S4-A）。
  * ∴ 候选的 `person_id` **恒为 CARD 主库编号**（九位 —— 快照行的 `_id` / `person_id` 就是 CARD 编号）。
  * `is_current` 仍按「该印面现存的 `author_person_id`」判 —— 旧形态 `PR…` 会先经本地
@@ -2598,7 +2598,7 @@ async function ensureSealLinkOf(db, target, at, prefetched) {
  * 键面（冻结）：
  *   · `listPersonCards` 载荷封闭**恰 1 键** `{include_biehao?: boolean}`（非布尔 ⇒ `INVALID_VALUE`）；
  *     回包恰 4 键 `{ok, generated_at, count, rows}`；降级轮回**恰 5 键**（＋ `source`）；
- *     每行**基 12 键**、`include_biehao:true` 时**14 键**（＋ `biehao_text` / `zhaihao_alts`）。
+ *     每行**基 11 键**（S4-C 去 `dynasty`）、`include_biehao:true` 时**13 键**（＋ `biehao_text` / `zhaihao_alts`）。
  *   · `getPersonCard` 载荷封闭**恰 1 键** `{person_id}`（非空字符串、≤ 32 字）；
  *     回包恰 2 键 `{ok, person}`；降级轮回**恰 3 键**（＋ `source`）。
  *     `person` 面：CARD 可用 ⇒ **上游全字段原样**；降级 ⇒ 快照 `attrs`（＝ CARD 行属性面）
@@ -2651,7 +2651,7 @@ function textsOfValue(value) {
 }
 
 /**
- * **只读快照行（`xiai_person_snapshots`）⇒ CARD 索引同形行**（12 键；`includeBiehao` 时 14 键）。
+ * **只读快照行（`xiai_person_snapshots`）⇒ CARD 索引同形行**（11 键；`includeBiehao` 时 13 键）。
  *
  * 快照行形态（`scripts/snapshot-persons.mjs` 落的，**只读、本函数零写**）：
  *   `{_id: <CARD 九位 person_id>, person_id, attrs: {…CARD 行全量属性面…}, captured_at, source:'card'}`
@@ -2663,7 +2663,7 @@ function textsOfValue(value) {
  * 属性已收回 ⇒ 拿它当属性源只会得到空字）；`xiai_persons` 只在**编号映射**（`PR…` → `card_id`）处还被读。
  * @param {object} row 快照行（`attrs` 缺 / 非物件 ⇒ 视作空属性面，**不抛**）
  * @param {boolean} includeBiehao 是否带別號两键
- * @returns {object} 12 或 14 键的行（**与 CARD 路逐键同形**）
+ * @returns {object} 11 或 13 键的行（**与 CARD 路逐键同形**；`attrs` 残留的 `dynasty` 一律剔）
  */
 function localPersonIndexRowOf(row, includeBiehao) {
   const src = row && typeof row === 'object' ? row : {}
@@ -2788,7 +2788,7 @@ async function cardIdOfLocalPerson(db, localId) {
  *
  * 载荷封闭恰 1 键 `{include_biehao?}`（非布尔 ⇒ `INVALID_VALUE`，零读）。
  * 回包：CARD 路恰 4 键 `{ok, generated_at, count, rows}`；降级路恰 5 键（＋`source`）。
- * 行面：基 12 键（`PERSON_CARD_ROW_KEYS`）；`include_biehao:true` 再带
+ * 行面：基 11 键（`PERSON_CARD_ROW_KEYS`）；`include_biehao:true` 再带
  * `biehao_text` / `zhaihao_alts`（CARD 侧別號最占体积 ⇒ 按需取；名录首屏不带、搜索面才带）。
  * @param {object} [payload] 封闭 1 键
  * @returns {Promise<object>} 见上（失败恰 3 键 `{ok:false, reason, message}`）

@@ -26,7 +26,7 @@
  *         `{ok:false}`）后**由真翻假** —— 判红、绝不 crash（内存变异，不写被测件）。
  *      结构性计数一律在 `TPL_SRC`（自 `<template>` 起、含 `<style>`）上做，避开 `<script>`
  *      注释里的同名字面。
- *   B  **姓名拆分「姓 / 名」**（追加单）
+ *   B  **姓名拆分「姓 / 名」**（追加单；本单起两项已从页首移入**属性区第一行**的胶囊行）
  *      `data-person-family` / `data-person-given` 各恰 1 处；取值链**繁体面优先**
  *      （`family_name_cht` → `family_name`）；**绝不从 `name` 硬拆**；缺值 ⇒ `''` ⇒ 整項不渲染；
  *      详情投影 `normalizePersonDetail` / `localPersonDetailOf` 两处透传 `*_cht` 两键；
@@ -253,16 +253,24 @@ check(
 
 check(
   'A10',
-  '页首事实项只剩四 `<dt>`（姓 / 名 / CBDB 編號 / 印人編號，源序），且 `dl` 带整块不渲染的 `v-if` 门',
-  ['<dt>姓</dt>', '<dt>名</dt>', '<dt>CBDB 編號</dt>', '<dt>印人編號</dt>'],
-  dts
+  '页首事实项只剩两 `<dt>`（CBDB 編號 / 印人編號，源序）；「姓 / 名」**已移入属性区第一行**（标签各恰 1 处、第一行 `v-if` 门含 family / given）',
+  [['<dt>CBDB 編號</dt>', '<dt>印人編號</dt>'], 1, 1, true],
+  [
+    dts,
+    (TPL_SRC.match(/<span class="person__attr-label">姓<\/span>/g) || []).length,
+    (TPL_SRC.match(/<span class="person__attr-label">名<\/span>/g) || []).length,
+    /v-if="person\.family \|\| person\.given \|\| person\.courtesy \|\| person\.courtesyAlts\.length"/.test(TPL_SRC)
+  ]
 )
 
 check(
   'A10b',
-  '`person__facts` 四项皆缺 ⇒ 整个 `dl` 不渲染（门覆盖 family / given / cbdb / code 四键）',
-  true,
-  TPL_SRC.includes('<dl v-if="person.family || person.given || person.cbdbId || person.code" class="person__facts">')
+  '`person__facts` 两个编号项皆缺 ⇒ 整个 `dl` 不渲染（门覆盖 cbdbId / code 两键；姓 / 名已移出页首 ⇒ 门不再含 family / given）',
+  [true, true],
+  [
+    TPL_SRC.includes('<dl v-if="person.cbdbId || person.code" class="person__facts">'),
+    !TPL_SRC.includes('<dl v-if="person.family')
+  ]
 )
 
 check(
@@ -312,7 +320,7 @@ check(
 /* ===========================================================================
    B · 姓名拆分「姓 / 名」（追加单）
    =========================================================================== */
-section('B', '页首「姓 / 名」：钩子 / 取值链繁体优先 / 不硬拆 name / 投影两键 / 两条负对照')
+section('B', '属性区第一行「姓 / 名」（原页首）：钩子 / 取值链繁体优先 / 不硬拆 name / 投影两键 / 两条负对照')
 
 const FAMILY_HOOK = 'data-person-family'
 const GIVEN_HOOK = 'data-person-given'
@@ -392,7 +400,7 @@ check(
 
 check(
   'B7',
-  '缺值 ⇒ 整項不渲染：真函数空行返空串，模板两道 `v-if` 门在场（不显空 `dd`、不显「—」）',
+  '缺值 ⇒ 整項不渲染：真函数空行返空串，模板两道 `v-if` 门在场（不显空值、不显「—」）',
   ['', '', true, true],
   [
     personCards.personFamilyNameOf({}),

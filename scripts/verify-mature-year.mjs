@@ -8,7 +8,7 @@
  *
  * 判据（id 前缀 ＝ 分段）：
  *   S  **静态键面**：提案封闭键面 **18 → 19**、管理员编辑封闭键面 **15 可写字段**（允许键 16）、
- *      `CARD_WRITABLE_FIELDS`（16 → 18，紧貼 `birth_year`，本单补镜像两键 `*_cht`）与 `cardFieldsOf`
+ *      `CARD_WRITABLE_FIELDS`（16 → 17，紧貼 `birth_year`：**S4-C** 移出 `dynasty` ＋ 本单补镜像两键 `*_cht`）与 `cardFieldsOf`
  *      投影**都含** `mature_year`；`personCardInputOf` 属性面含它；admin 侧 CARD 客户端
  *      **零集合句柄 / 零域名字面 / 零日志**；**字段映射表 `XIAI_TO_CARD_FIELDS` 覆盖 xiai
  *      全部 15 个可写键**（**零例外**：姓名四键入、`name` / `name_cht` / `dynasty` 出）
@@ -242,7 +242,7 @@ const adminUpdate = (payload) => adminOps.OPS.updatePerson(payload, ADMIN_IDENTI
 /* ===========================================================================
    S. 静态：三个封闭键面 ＋ CARD 投影面都含 `mature_year`
    =========================================================================== */
-console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / 管理员 16 / CARD 18 ＋ 投影面 ＋ 字段映射表' }))
+console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / 管理员 16 / CARD 17 ＋ 投影面 ＋ 字段映射表' }))
 {
   const PROPOSAL_EXPECTED = [
     'batch_id', 'target_person_id', 'family_name', 'given_name', 'courtesy_names', 'art_names',
@@ -261,8 +261,8 @@ console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / �
       inAllowed: adminOps.PERSON_EDIT_ALLOWED_KEYS.indexOf('mature_year') !== -1,
       inRow: adminOps.PERSON_EDIT_ROW_KEYS.indexOf('mature_year') !== -1
     })
-  check('S4', 'CARD 可写字段 `CARD_WRITABLE_FIELDS` **16 → 18**（本单补镜像两键 `family_name_cht` / `given_name_cht`）且 `mature_year` **紧貼 `birth_year` 之后**',
-    { size: 18, adjacent: true },
+  check('S4', 'CARD 可写字段 `CARD_WRITABLE_FIELDS` **16 → 17**（**S4-C** 移出 `dynasty`；本单另补镜像两键 `family_name_cht` / `given_name_cht`）且 `mature_year` **紧貼 `birth_year` 之后**',
+    { size: 17, adjacent: true },
     {
       size: cardApi.CARD_WRITABLE_FIELDS.length,
       adjacent: cardApi.CARD_WRITABLE_FIELDS.indexOf('mature_year') === cardApi.CARD_WRITABLE_FIELDS.indexOf('birth_year') + 1

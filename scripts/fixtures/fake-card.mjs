@@ -37,7 +37,7 @@ export const TEST_CARD_BASE_URL = 'http://fake-card.invalid/card-api'
 /** 假 CARD 首个分配 id（九位数字串，与 CARD `person_id` 形态同形）。 */
 export const TEST_CARD_FIRST_ID = 900000001
 
-/** 索引投影的基键面（逐字 12 键，与 `card-api/lib/ops.js::INDEX_FIELDS` 同值同序）。 */
+/** 索引投影的基键面（逐字 11 键，与 `card-api/lib/ops.js::INDEX_FIELDS` 同值同序；S4-C 去 `dynasty`）。 */
 export const TEST_CARD_INDEX_FIELDS = [
   'person_id',
   'name',
@@ -49,7 +49,6 @@ export const TEST_CARD_INDEX_FIELDS = [
   /* CARD v1.155（`card-api@fc80a5a`）：`zhaihao` 之后两个年份（顺序同上游 `INDEX_FIELDS`）。 */
   'birth_year',
   'mature_year',
-  'dynasty',
   'tags',
   'cbdb_id'
 ]
@@ -66,7 +65,8 @@ export function asYear(value) {
 
 /**
  * 索引行投影（**与生产 `card-api` 的 `projectIndexRow` 同法**）：
- * 固定 12 字段，`includeBiehao` 时再追加 `biehao_text` / `zhaihao_alts`
+ * 固定 11 字段（**S4-C 去 `dynasty`**：上游行 / 快照 `attrs` 即使带该键也**不投影**），
+ * `includeBiehao` 时再追加 `biehao_text` / `zhaihao_alts`
  * （別號最占体积 ⇒ 按需取；名录首屏不带、搜索面才带）。
  */
 export function projectIndexRow(doc, includeBiehao) {
@@ -83,7 +83,6 @@ export function projectIndexRow(doc, includeBiehao) {
     zhaihao: asText(row.zhaihao),
     birth_year: asYear(row.birth_year),
     mature_year: asYear(row.mature_year),
-    dynasty: asText(row.dynasty),
     tags: asTextArray(row.tags),
     cbdb_id: asText(row.cbdb_id)
   }
@@ -123,7 +122,7 @@ export function createFakeCard(options = {}) {
     const payload = body.payload || {}
     if (body.op === 'ping') return reply({ ok: true, version: '1', persons: state.persons.size })
     /* **索引读面（`getIndex`）**：与生产 `card-api::getIndex` 同契约
-       （`{ok, generated_at, count, rows}`，行面 12 键 / `include_biehao` 时 14 键）。 */
+       （`{ok, generated_at, count, rows}`，行面 11 键 / `include_biehao` 时 13 键）。 */
     if (body.op === 'getIndex') {
       const includeBiehao = payload.include_biehao === true
       const rows = [...state.persons.values()].map((row) => projectIndexRow(row, includeBiehao))
