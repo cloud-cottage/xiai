@@ -222,7 +222,11 @@ async function renderSeal() {
   await router.isReady()
   const html = await renderToString(app)
   app.unmount()
-  return html
+  /* SSR 会把**模板注释**逐字吐进 HTML（本仓 `SealDetailView.vue` 的注释里逐字写着
+     `data-seal-author-link` / `data-author-verify` 等钩子名）⇒ 裸子串计数会把注释当成钩子
+     （实测页面级 43 处、真实钩子 1 处）。探针只量**真实 DOM 属性**：剥掉注释再交出去
+     —— 属性 / 标签 / 文本断言一字不动，只是不再把注释文本算进读数。 */
+  return html.replace(/<!--[\s\S]*?-->/g, '')
 }
 
 /* --------------------------------------------------------------------------- *
@@ -248,7 +252,9 @@ function probeAuthor(block) {
   const row = rowMatch ? rowMatch[0] : ''
   const anchors = [...row.matchAll(/<a\b[^>]*>/g)].map((m) => m[0])
   const linkTags = anchors.filter((tag) => HOOK.test(tag))
-  const valueMatch = row.match(/<span class="attr-row__value">([\s\S]*?)<\/span>/)
+  /* 值格开标签带 scoped 属性（`data-v-*` ⇒ `<span class="attr-row__value" data-v-…>`），
+     正则必须容它，否则永远取不到值格 ⇒ 文本 / 锚点读数全空（假阴性）。 */
+  const valueMatch = row.match(/<span class="attr-row__value"[^>]*>([\s\S]*?)<\/span>/)
   const valueHtml = valueMatch ? valueMatch[1] : ''
   const count = (needle) => (row.match(new RegExp(needle, 'g')) || []).length
   return {
@@ -276,12 +282,16 @@ try {
   console.log('\n[0] 被测面装载')
   check('云开关在场（`.env.production` ⇒ 注入假体可达 `callCloudFunction`）', cloudbase.cloudBaseConfigured() === true)
 
-  /* 先触发一次读（⇒ `ensureSeed()` 落种子标记），再用 `writeKey` 覆盖成本套假行
-     （`writeKey` 递增写入代数 ⇒ `readCollection` 读缓存失效，读到的一定是假行）。 */
-  db.listSealRows()
-  storage.writeKey(storage.STORAGE_KEYS.seals, [SEAL_ROW])
-  storage.writeKey(storage.STORAGE_KEYS.faces, [FACE_HIT, FACE_NO_REF, FACE_MISS])
-  storage.writeKey(storage.STORAGE_KEYS.persons, [PERSON_ROW])
+  /* 播种三步，**顺序即根因**（2026-12-04 修，只改本套件的播种次序，实现一字未动）：
+     ① 先起一次读 ⇒ `readCollection` 里的 `ensureCloudBaseHydration()` 拉起水合。
+        此刻 `state=pending` ⇒ 按设计回 `[]`，且**不进** `ensureSeed()` 分支 ⇒ 种子标记**没落**；
+     ② 等水合落定（传输全拒 ⇒ `failed` ⇒ 读本机镜像）；
+     ③ 落定后**再读一次** ⇒ `else` 分支 ⇒ `ensureSeed()` 先把种子标记＋繁化迁移记账落定，
+        **然后**才用 `writeKey` 覆盖成本套假行（`writeKey` 递增写入代数 ⇒ 读缓存失效）。
+     反过来（原写法）会怎样：假行先写、`ensureSeed()` 拖到水合落定后的**第一次真读**才跑，
+     见不到种子标记 ⇒ 把 8 条示范印 / 13 条示范面整键写回，把假行顶掉 —— 而 `persons`
+     不在种子清单里 ⇒ 名册假行幸存（正是原失败形态：名册绿、印/面全红）。 */
+  db.listSealRows() /* ① 起水合（本次读回 `[]`，不落种子）。 */
 
   /* 读取面离开 `pending`（`pending` ⇒ `readCollection` 按设计返回 `[]` ⇒ 页面会空）。 */
   let state = 'pending'
@@ -297,6 +307,11 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
   check('读取面离开 pending（水合落定 ⇒ 读本机镜像）', state !== 'pending', `state=${state}`)
+
+  db.listSealRows() /* ③ 落定后先落种子标记（`ensureSeed()` 幂等；示范数据随后被假行覆盖）。 */
+  storage.writeKey(storage.STORAGE_KEYS.seals, [SEAL_ROW])
+  storage.writeKey(storage.STORAGE_KEYS.faces, [FACE_HIT, FACE_NO_REF, FACE_MISS])
+  storage.writeKey(storage.STORAGE_KEYS.persons, [PERSON_ROW])
   check('本机印章假行已就位（`getSealById(AAAAX)` 命中）', !!sealsSvc.getSealById(STAMP))
   check('本机印面假行 3 条已就位', sealsSvc.listFacesOf(STAMP).length === 3, `faces=${sealsSvc.listFacesOf(STAMP).length}`)
   check('本机名册假行已就位（`PR000000310` 可取）', !!db.personById(CODE))
