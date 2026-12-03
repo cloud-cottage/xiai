@@ -351,6 +351,8 @@ function rowWithCardAttributes(row) {
     merged.cbdb_id = ''
     merged.biehao_text = ''
     merged.zhaihao_alts = []
+    merged.birth_year = null
+    merged.mature_year = null
     return merged
   }
   merged.family_name = attrs.family_name
@@ -361,6 +363,10 @@ function rowWithCardAttributes(row) {
   merged.cbdb_id = attrs.cbdb_id
   merged.biehao_text = attrs.biehao_text
   merged.zhaihao_alts = attrs.zhaihao_alts
+  /* **年份（S4-B 补）**：本地属性退场后，名录分期徽标 / 「分期 N 個」/ 朝代筛选器全依赖
+     这两键 —— 此前它们来自本地行，不在此处搬运就会整体归零（实测 2026-12-03）。 */
+  merged.birth_year = attrs.birth_year
+  merged.mature_year = attrs.mature_year
   /* `name_full` 是旧检索面字段：用 CARD 合并名喂它（缺名 ⇒ 保留本地值，不落空）。 */
   if (attrs.name) merged.name_full = attrs.name
   return merged

@@ -91,7 +91,10 @@ const ATTRIBUTE_KEYS = Object.freeze([
   'art_name',
   'zhaihao',
   'cbdb_id',
-  /* **成熟年代（S3）**：CARD 索引行带则投影、不带 ⇒ 空串（读面不裁键，字段进库才不白搭）。 */
+  /* **出生年 / 成熟年代**：CARD 索引行带则投影、不带 ⇒ 空串（读面不裁键）。
+     `birth_year` 于 S4-B 补入 —— 本地属性退场前它来自本地行，退场后必须走索引行，
+     否则名录分期徽标与「分期 N 個」会整体归零（实测 2026-12-03）。 */
+  'birth_year',
   'mature_year',
   'biehao_text',
   'zhaihao_alts'
