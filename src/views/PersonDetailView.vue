@@ -474,7 +474,8 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
     <!-- 命中：頁首 ＋ 屬性區塊 ＋ 小傳（缺值整塊不渲染）。 -->
     <template v-if="person">
       <header class="person__head">
-        <p class="person__eyebrow">印人 · 名錄</p>
+        <!-- 「印人 · 名錄」題眉已刪（2026-12-03）：上方返回鏈接「← 返回印家名錄」已說明所在區塊，
+             兩行內連出現兩次「名錄」屬冗餘；且該題眉是靜態字面、不隨記錄變化，無信息量。 -->
         <!-- 頁首姓名（本單）：**通称 `renowned_name` 有值** ⇒ 通称以 h1 主字号在前（视觉强化）、
              当前姓名小字弱化色在后；**无值 ⇒ 版式与本单之前逐字一致**（单 `span`、字号 / 字重 /
              字距全不动）。`data-person-name` 恆挂在**当前姓名**那个元素上（`textContent` ＝
@@ -823,15 +824,6 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   border-bottom: 1px solid var(--c-line);
 }
 
-.person__eyebrow {
-  display: inline-block;
-  margin: 0;
-  padding: 2px var(--s-2);
-  border: 1px solid var(--c-line);
-  color: var(--c-text-muted);
-  font-size: var(--t-xs);
-  letter-spacing: 0.08em;
-}
 
 .person__title {
   margin: var(--s-3) 0 0;
