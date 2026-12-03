@@ -1054,6 +1054,9 @@ export function normalizePersonRow(doc, options = {}) {
     code: text(row.code),
     family_name: text(row.family_name),
     given_name: text(row.given_name),
+    /* **通称 / 享名（2026-12-03）**：单值文本（NULL / 缺键 ⇒ `''`）——本地行通常没有该键，
+       属性真源在 CARD；此处只保证**读出行键面齐整**（不臆造、不留 `undefined`）。 */
+    renowned_name: text(row.renowned_name),
     courtesy_names: asArray(row.courtesy_names),
     art_names: asArray(row.art_names),
     alias_names: asArray(row.alias_names),

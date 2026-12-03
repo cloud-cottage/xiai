@@ -82,6 +82,9 @@ export const PERSON_INDEX_RETRY_MS = 60000
 /** 属性键面（CARD 索引行 ⇒ 对外属性对象；逐字，与云函数冻结键面同名）。 */
 const ATTRIBUTE_KEYS = Object.freeze([
   'name',
+  /* **通称 / 享名（2026-12-03）**：CARD 索引行带则投影、不带 ⇒ 空串（与云函数
+     `PERSON_CARD_ROW_KEYS` 同批补入；读面不裁键）。 */
+  'renowned_name',
   'family_name',
   'given_name',
   /* **繁体面（2026-11-15）**：xiai 专用辨识/展示字段；旧两键属简体标识面。 */
@@ -192,6 +195,8 @@ function normalizeIndexRow(row) {
   return {
     person_id: personId,
     name: textOf(row.name),
+    /* **通称 / 享名（2026-12-03）**：缺键 ⇒ 空串（读面不裁键，与云函数行面同批补入）。 */
+    renowned_name: textOf(row.renowned_name),
     family_name: textOf(row.family_name),
     given_name: textOf(row.given_name),
     /* 繁体面（xiai 专用）：显示名与作者检索优先使用（见 db.js::personDisplayName）。 */
@@ -324,7 +329,7 @@ function localPersonRowOf(personId) {
   )
 }
 
-/** 索引行 ⇒ 属性面（恰 `ATTRIBUTE_KEYS` 12 键；空值 ⇒ 空串 / 空数组）。
+/** 索引行 ⇒ 属性面（恰 `ATTRIBUTE_KEYS` 14 键；空值 ⇒ 空串 / 空数组）。
  *  **本地属性面已退场（S4-D）**：不再有 `localAttributesOf` —— `xiai_persons` 的旧属性键
  *  （含 `dynasty`）本单删除，本地行只当**定位行**用（取 `id` / `card_id`），不产属性。 */
 function attributesOfCardRow(row) {
@@ -367,7 +372,7 @@ export function indexRowOfPrId(prId) {
  * `?cardsOnly=1` 的「宁可不显示也不回退」语义由此变成**恒等**）。
  *
  * @param {string|object} prIdOrRow 本地编号（`PR…` / 九位号）或本地印人行（供批量合并少走查找）
- * @returns {null|{name:string, family_name:string, given_name:string, courtesy_name:string,
+ * @returns {null|{name:string, renowned_name:string, family_name:string, given_name:string, courtesy_name:string,
  *   art_name:string, zhaihao:string, cbdb_id:string, biehao_text:string,
  *   mature_year:string, zhaihao_alts:string[]}} 无任何数据 ⇒ `null`
  */
@@ -485,6 +490,8 @@ function normalizePersonDetail(person, fallbackId) {
     person_id: textOf(src.person_id) || textOf(fallbackId),
     /* 显示名不派生第二份：缺 `name` 时回 `姓＋名`，再缺则由视图经显示名单点派生。 */
     name: textOf(src.name) || `${family}${given}`,
+    /* **通称 / 享名（2026-12-03）**：缺 ⇒ 空串（与索引行面 / 写面同名同尺）。 */
+    renowned_name: textOf(src.renowned_name),
     family_name: family,
     given_name: given,
     family_name_cht: familyCht,
@@ -529,6 +536,8 @@ function localPersonDetailOf(row, fallbackId) {
     {
       person_id: textOf(row && row.card_id) || textOf(row && row.id) || textOf(fallbackId),
       name: `${family}${given}` || textOf(src.name_full) || textOf(src.name) || courtesyName || artName,
+      /* 通称 / 享名：本地行**通常没有**这键 ⇒ `textOf` 归一成空串（不报错、不臆造）。 */
+      renowned_name: row && row.renowned_name,
       family_name: family,
       given_name: given,
       /* 繁体姓名面：本地行**通常没有**这两键 ⇒ `textOf` 归一成空串（不报错、不臆造）。 */

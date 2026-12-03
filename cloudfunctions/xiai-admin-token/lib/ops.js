@@ -129,7 +129,7 @@ const PERSON_IMPORT_REVIEW_ALLOWED_KEYS = Object.freeze(['batch_id', 'import_id'
    **印人信息補充 / 編輯（本單）**：管理员直写 `xiai_persons` 的**封闭键面** ＋ **值域门**
    ----------------------------------------------------------------------------
    硬口径（逐条）：
-     ① 载荷 **恰一身份键** `person_id` ＋ 15 个可写字段（下两表的并集）；**封闭** ——
+     ① 载荷 **恰一身份键** `person_id` ＋ 16 个可写字段（下两表的并集）；**封闭** ——
         任何不在键面内的键（含固定属性 / 溯源 / 身份类键）⇒ `INVALID_FIELD` ＋ 零写入，
         文案**逐字指名**每一个越界键（不静默丢键）。
      ② 值域门**全部在写之前**：单值字段 trim 后逐字段长度上限；数组字段项数上限 ＋
@@ -150,12 +150,16 @@ const PERSON_EDIT_ID_KEY = 'person_id'
  *  `dynasty` 由本单从服务端写面删除（S4-D 只删了客户端，至此**两侧逐字同集**）。
  *  **成熟年代（上一单）**：`mature_year: 20` —— 与 `birth_year` / `death_year` 同一条
  *  **字符串值域路径**（长度 / 尖括号 / 控制字符；本表**不设**整数型门，口径与既有年份字段逐字一致）。
- *  ⇒ `PERSON_EDIT_ALLOWED_KEYS` 与 `PERSON_EDIT_ROW_KEYS` 由本表派生，**14 → 15**。 */
+ *  **通称 / 享名（2026-12-03）**：`renowned_name: 40` —— 长度与 `name` / 姓名四键同尺，
+ *  走同一条单值字符串值域路径；空串 / `null` ＝ 清除（走 CARD `clear` 显式通道）。
+ *  ⇒ `PERSON_EDIT_ALLOWED_KEYS` 与 `PERSON_EDIT_ROW_KEYS` 由本表派生，**15 → 16**。 */
 const PERSON_EDIT_STRING_LIMITS = Object.freeze({
   family_name: 40,
   given_name: 40,
   family_name_cht: 40,
   given_name_cht: 40,
+  /* **通称 / 享名（2026-12-03）**：紧贴姓名四键（同为「名」面）；长度与 `name` 同尺 40。 */
+  renowned_name: 40,
   courtesy_name: 40,
   art_name: 40,
   zhaihao: 40,
@@ -179,14 +183,14 @@ const PERSON_EDIT_ARRAY_ITEM_LIMIT = 40
 /** 允许换行 / 回车的字段（**仅此两个**；其余单值字段一律单行）。 */
 const PERSON_EDIT_MULTILINE_KEYS = Object.freeze(['biehao_text', 'biography'])
 
-/** `updatePerson` 的**封闭键面**（身份键 ＋ 15 个可写字段；本單：姓名四键替 `name` / `name_cht`、`dynasty` 删除）。 */
+/** `updatePerson` 的**封闭键面**（身份键 ＋ 16 个可写字段；本單：姓名四键替 `name` / `name_cht`、`dynasty` 删除）。 */
 const PERSON_EDIT_ALLOWED_KEYS = Object.freeze([
   PERSON_EDIT_ID_KEY,
   ...Object.keys(PERSON_EDIT_STRING_LIMITS),
   ...Object.keys(PERSON_EDIT_ARRAY_LIMITS)
 ])
 
-/** 回包 `row` 的**白名单字段面**（＝15 个可写字段；**零内部 / 溯源 / 身份键**）。 */
+/** 回包 `row` 的**白名单字段面**（＝16 个可写字段；**零内部 / 溯源 / 身份键**）。 */
 const PERSON_EDIT_ROW_KEYS = Object.freeze([
   ...Object.keys(PERSON_EDIT_STRING_LIMITS),
   ...Object.keys(PERSON_EDIT_ARRAY_LIMITS)
@@ -1531,9 +1535,9 @@ const OPS = Object.freeze({
     const at = new Date(Math.floor(Number(nowSeconds)) * 1000).toISOString()
 
     /* ⑤-b **可映射字段先写 CARD（本單硬口径；顺序硬定）**：**`changed` 里实际变动、且能映射到
-       CARD 的字段**（映射表 `lib/cardPersonWrite.js::XIAI_TO_CARD_FIELDS` 单点：15 个可写键
+       CARD 的字段**（映射表 `lib/cardPersonWrite.js::XIAI_TO_CARD_FIELDS` 单点：16 个可写键
        **全部同名直映**，含姓名四键 `family_name` / `given_name` / `family_name_cht` /
-       `given_name_cht`）按**值的空 / 非空**分成**两集**、在本处单点拆开：
+       `given_name_cht` 与通称 `renowned_name`）按**值的空 / 非空**分成**两集**、在本处单点拆开：
        **非空值 ⇒ `fields`**（`cardFieldsFromXiai`）；**空值 ⇒ `clear`**（`cardClearKeysFromXiai`）
        ⇒ **两者任一非空就打 CARD 恰一次** —— 有 `clear` 走 `cardClearFields(id, clearKeys, fields)`
        （**一次调用同时携带清空与有值**，上游合并进同一份 `update` ⇒ 单文档原子、不部分成功）；

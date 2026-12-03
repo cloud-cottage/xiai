@@ -21,7 +21,7 @@
  *      `birthPeriodLabel` ＝ `生于` ＋ 同名、`periodLabel` ＝ 纯名 ⇒ **只差前缀、判定同源**。
  *   C  **缺值 / 表外 ⇒ 空串（②）**：`null` / `undefined` / `''` / 空白 / 非数 / 非整数 /
  *      `<=0` / 表外（600、9999、99999、2101）一律 `''`；字符串 `'1850'` 合法。
- *   D  **键面（③）**：`PERSON_EDITABLE_FIELDS`（14）与 `ATTRIBUTE_KEYS` 含 `mature_year`；
+ *   D  **键面（③）**：`PERSON_EDITABLE_FIELDS`（16）与 `ATTRIBUTE_KEYS`（14）含 `mature_year`；
  *      `normalizePersonDetail` / `localPersonDetailOf` 两处投影含 `mature_year`；
  *      提案服务层载荷转发 `mature_year`。
  *   E  **视图与两表单接线（④ ＋ 派单 3 / 4）**：`data-person-mature-period` 恰 1 处且与
@@ -162,8 +162,8 @@ const CLIENT_FIELDS = (() => {
 })()
 check(
   'D1',
-  '`PERSON_EDITABLE_FIELDS` 含 `mature_year`（15 键：姓名四键入、`name` / `name_cht` / `dynasty` 出）',
-  { has: true, count: 15 },
+  '`PERSON_EDITABLE_FIELDS` 含 `mature_year`（16 键：姓名四键入、`renowned_name` 补入；`name` / `name_cht` / `dynasty` 出）',
+  { has: true, count: 16 },
   { has: (CLIENT_FIELDS || []).indexOf('mature_year') !== -1, count: (CLIENT_FIELDS || []).length }
 )
 const ATTRIBUTE_KEYS = (() => {
@@ -174,8 +174,8 @@ const ATTRIBUTE_KEYS = (() => {
 })()
 check(
   'D2',
-  '`ATTRIBUTE_KEYS` 含 `mature_year`（13 → 12：S4-D 去 `dynasty`；不收就投影裁掉）',
-  { has: true, count: 12 },
+  '`ATTRIBUTE_KEYS` 含 `mature_year`（13 → 14：S4-D 去 `dynasty` 后补 `birth_year` 年份键；2026-12-03 补 `renowned_name` ⇒ 读面不裁键）',
+  { has: true, count: 14 },
   { has: (ATTRIBUTE_KEYS || []).indexOf('mature_year') !== -1, count: (ATTRIBUTE_KEYS || []).length }
 )
 const NORMALIZE_BODY = sliceBetween(CARDS_SRC, 'function normalizePersonDetail(', '/** 本地行 ⇒ 详情同形')

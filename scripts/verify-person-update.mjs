@@ -26,10 +26,10 @@
  *      另加 F6「清空 ＋ 有值同单一次调用」与 F7「CARD 清空失败 ⇒ 整单拒」两条负 / 合单对照。
  *   G  **`created_at` / `created_by` / 禁写键不变；`updated_at` 推前**（服务端时钟）。
  *   H  **无实质变化** ⇒ `ok:true` ＋ `changed:[]` ＋ `plan:null` ＋ 零写入。
- *   I  **回包形状**：`plan` **零外传**；`row` 只带 15 白名单字段 ＋ `_id` ＋ `updated_at`。
+ *   I  **回包形状**：`plan` **零外传**；`row` 只带 16 白名单字段 ＋ `_id` ＋ `updated_at`。
  *   J  **静态接线**：客户端写面单点恰 1 处（`updatePersonInfo` / `canEditPersonInfo`），
  *      服务端白名单 ⊇ 客户端 `PERSON_EDITABLE_FIELDS`，差集逐字钉死
- *      （两侧 **15 键同集** ⇒ 差集恒 `[]`、键数恒 15 / 15 —— 见 J6）。
+ *      （两侧 **16 键同集** ⇒ 差集恒 `[]`、键数恒 16 / 16 —— 见 J6）。
  *   K  **负对照（S4）**：CARD 写失败 ⇒ 整单拒、`plan` 不返回、本地零写（零本地写入的反面证据）。
  *
  * 纪律：**不打印任何密钥 / 令牌 / 手机号原文**（只给长度与 sha256 摘要前 12 位）；
@@ -225,7 +225,7 @@ const store = createStore([BASE])
 ops.setOpsDbProvider(store.provider)
 
 /* **可映射字段先写 CARD（本单推广；上一单只到 `mature_year`）**：`updatePerson` 里**实际变动且
-   能映射到 CARD** 的字段（映射表 `XIAI_TO_CARD_FIELDS`，15 键**零例外**；**空值走 `clear` 通道**）
+   能映射到 CARD** 的字段（映射表 `XIAI_TO_CARD_FIELDS`，16 键**零例外**；**空值走 `clear` 通道**）
    会先打 CARD 主库 —— 本套件**离线**（哨兵 `XIAI_NO_REAL_CARD=1` 已置）⇒ 注入**假 transport ＋
    假密钥读点**，零真网；`CARD_CALLS` 留作读数（判读见 `scripts/verify-mature-year.mjs` 的 A / B / C 段）。 */
 const cardPersonWrite = require(path.join(FUNCTION_DIR, 'lib/cardPersonWrite.js'))
@@ -348,7 +348,7 @@ check('B-unknown', '未知键 ⇒ INVALID_FIELD 且零写入', { reason: 'INVALI
 fresh()
 const B_noId = await call({ courtesy_name: '改' })
 check('B-no-id', '缺 `person_id` ⇒ MISSING_REQUIRED 且零写入', { reason: 'MISSING_REQUIRED', writes: 0 }, { reason: B_noId.reason, writes: store.stats.writes.length })
-check('B-face', '静态：封闭键面 ＝ 身份键 ＋ 15 可写字段（16）；回包白名单恰 15（姓名四键入、`name` / `name_cht` / `dynasty` 出）', { allowed: 16, row: 15 }, { allowed: ops.PERSON_EDIT_ALLOWED_KEYS.length, row: ops.PERSON_EDIT_ROW_KEYS.length })
+check('B-face', '静态：封闭键面 ＝ 身份键 ＋ 16 可写字段（17）；回包白名单恰 16（姓名四键入、`renowned_name` 补入；`name` / `name_cht` / `dynasty` 出）', { allowed: 17, row: 16 }, { allowed: ops.PERSON_EDIT_ALLOWED_KEYS.length, row: ops.PERSON_EDIT_ROW_KEYS.length })
 check('B-face-mature', '静态：`mature_year` 同时在单值表 / 封闭键面 / 回包白名单三面', { limit: 20, allowed: true, row: true }, { limit: ops.PERSON_EDIT_STRING_LIMITS.mature_year, allowed: ops.PERSON_EDIT_ALLOWED_KEYS.indexOf('mature_year') !== -1, row: ops.PERSON_EDIT_ROW_KEYS.indexOf('mature_year') !== -1 })
 check('B-forbidden-static', '静态：五个必拒键全部登记在 `PERSON_EDIT_FORBIDDEN_KEYS`', true, FORBIDDEN_SAMPLE.every((key) => ops.PERSON_EDIT_FORBIDDEN_KEYS.indexOf(key) !== -1))
 
@@ -714,10 +714,10 @@ fresh()
 const I1 = await call({ person_id: PERSON_ID, art_name: '改齋' })
 check('I1', '成功回包**无 `plan` 键**（`plan` 由 `index.js` 消费）', false, 'plan' in I1)
 const EXPECTED_ROW_KEYS = [...ops.PERSON_EDIT_ROW_KEYS, '_id', 'updated_at'].sort()
-check('I2', '`row` 键面恰 ＝ 15 白名单字段 ＋ `_id` ＋ `updated_at`', EXPECTED_ROW_KEYS, Object.keys(I1.row || {}).sort())
+check('I2', '`row` 键面恰 ＝ 16 白名单字段 ＋ `_id` ＋ `updated_at`', EXPECTED_ROW_KEYS, Object.keys(I1.row || {}).sort())
 const LEAK_KEYS = ['code', 'card_id', 'created_by', 'created_at', 'source', 'name_source', 'proposal_id', 'id']
 check('I3', '`row` 零内部 / 溯源 / 身份键', [], LEAK_KEYS.filter((key) => key in (I1.row || {})))
-check('I4', '`changed` 只含白名单字段名（⊆ 15 字段面）', true, (I1.changed || []).every((key) => ops.PERSON_EDIT_ROW_KEYS.indexOf(key) !== -1))
+check('I4', '`changed` 只含白名单字段名（⊆ 16 字段面）', true, (I1.changed || []).every((key) => ops.PERSON_EDIT_ROW_KEYS.indexOf(key) !== -1))
 fresh()
 const I5 = await call({ person_id: PERSON_ID, family_name: '字'.repeat(9999) })
 check('I5', '拒绝回包无 `row` / 无 `plan`（恰 3 键）', { hasRow: false, hasPlan: false, shape: DENIAL_SHAPE }, { hasRow: 'row' in I5, hasPlan: 'plan' in I5, shape: shapeOf(I5) })
@@ -767,18 +767,19 @@ const CLIENT_FIELDS = (() => {
   const end = PERSONS_SRC.indexOf('])', start)
   return (PERSONS_SRC.slice(start, end).match(/'([a-z_]+)'/g) || []).map((x) => x.slice(1, -1))
 })()
-/* **J6（两侧 15 键同集，过渡期钉作废）**：客户端 `PERSON_EDITABLE_FIELDS` 与服务端
-   `PERSON_EDIT_ROW_KEYS` 现已**同批改判为 15 键同集** —— 姓名四键（`family_name` /
+/* **J6（两侧 16 键同集，过渡期钉作废）**：客户端 `PERSON_EDITABLE_FIELDS` 与服务端
+   `PERSON_EDIT_ROW_KEYS` 现已**同批改判为 16 键同集** —— 姓名四键（`family_name` /
    `given_name` / `family_name_cht` / `given_name_cht`）**入**，`name` / `name_cht` / `dynasty`
-   **出**（S4-D 客户端已先去朝代、本批服务端随删；`mature_year` 两侧均在）。
+   **出**（S4-D 客户端已先去朝代、本批服务端随删；`mature_year` 两侧均在；
+   `renowned_name` 于 2026-12-03 两侧同批补入）。
    ⇒ 断言改钉 **逐字等值**：① 客户端字段**全部**在服务端面内（不许客户端有服务端不认的键）；
    ② 服务端多出的键**恰为 `[]`**（不多不少，不再容 `dynasty` 过渡差集）；
-   ③ 两侧键数恰 **15 / 15**。
+   ③ 两侧键数恰 **16 / 16**。
    ⇒ 任一侧再悄悄增删键 ⇒ 本条**必红**（不静默放行）。 */
 check(
   'J6',
-  "客户端 `PERSON_EDITABLE_FIELDS` ⊆ 服务端 `PERSON_EDIT_ROW_KEYS`，且差集**恰为 `[]`**（两侧 15 键同集：姓名四键入、`name` / `name_cht` / `dynasty` 出）",
-  { clientSubset: true, extraExactly: [], server: 15, client: 15 },
+  "客户端 `PERSON_EDITABLE_FIELDS` ⊆ 服务端 `PERSON_EDIT_ROW_KEYS`，且差集**恰为 `[]`**（两侧 16 键同集：姓名四键入、`renowned_name` 补入；`name` / `name_cht` / `dynasty` 出）",
+  { clientSubset: true, extraExactly: [], server: 16, client: 16 },
   {
     clientSubset: (CLIENT_FIELDS || []).every((key) => ops.PERSON_EDIT_ROW_KEYS.indexOf(key) !== -1),
     extraExactly: ops.PERSON_EDIT_ROW_KEYS.filter((key) => (CLIENT_FIELDS || []).indexOf(key) === -1).sort(),

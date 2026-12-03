@@ -172,6 +172,10 @@ const person = computed(() => {
   return {
     code: textOf(wantedCode.value) || codeOf(item),
     name: textOf(item.name) || persons.personName(item) || '',
+    /* 通称 / 享名（2026-12-03）：详情行两路（`normalizePersonDetail` / `localPersonDetailOf`）
+       都已带 `renowned_name`，缺值 ⇒ 空串 ⇒ 模板走原样单名版式；**取值只此一处**，
+       模板只读 `person.renownedName`（不另造第二条取名链）。 */
+    renownedName: textOf(item.renowned_name),
     life: lifeOf(item),
     nativePlace: textOf(item.native_place),
     /* 姓 / 名（**取值链单点** `services/personCards.js::personFamilyNameOf` /
@@ -471,7 +475,15 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
     <template v-if="person">
       <header class="person__head">
         <p class="person__eyebrow">印人 · 名錄</p>
-        <h1 class="person__title" data-person-name>{{ person.name }}</h1>
+        <!-- 頁首姓名（本單）：**通称 `renowned_name` 有值** ⇒ 通称以 h1 主字号在前（视觉强化）、
+             当前姓名小字弱化色在后；**无值 ⇒ 版式与本单之前逐字一致**（单 `span`、字号 / 字重 /
+             字距全不动）。`data-person-name` 恆挂在**当前姓名**那个元素上（`textContent` ＝
+             `person.name`）；`data-person-renowned` 只在有值时进 DOM（无值 ⇒ 零命中）；
+             全页仍恰 1 个 `h1`。 -->
+        <h1 class="person__title">
+          <span v-if="person.renownedName" data-person-renowned>{{ person.renownedName }}</span>
+          <span data-person-name :class="{ 'person__title-alias': person.renownedName }">{{ person.name }}</span>
+        </h1>
         <p class="person__sub">
           <span v-if="person.life" data-person-life>{{ person.life }}</span>
           <span v-if="person.life && person.nativePlace" class="person__dot">·</span>
@@ -827,6 +839,17 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
   letter-spacing: 0.2em;
   line-height: 1.25;
   overflow-wrap: anywhere;
+}
+
+/* 通称有值时的**当前姓名**（小字弱化）：`letter-spacing` 是**绝对值继承**（h1 的 0.2em 在
+   这里会按 34px 算死、到小字上反而更散），故按自身字号重设；`margin-left` 只给同行间距
+   （不加空白文本 ⇒ 无值分支的 DOM 与版式逐字不变）。窄屏靠 h1 的 `overflow-wrap: anywhere`
+   整体换行、不溢出、不截字。 */
+.person__title-alias {
+  margin-left: 0.4em;
+  font-size: 0.65em;
+  letter-spacing: 0.1em;
+  color: var(--c-text-muted);
 }
 
 .person__sub {

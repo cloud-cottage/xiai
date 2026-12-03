@@ -11,7 +11,8 @@
  *   ② **命中条标签** `views/SquareView.vue`：`personHitPeriodOf` 派生的 `（生卒 · 分期）`；
  *   ③ **选择器** `components/PersonPicker.vue`：`periodOf` 选中态片段（弹层列表同门，见下）；
  *   ④ **编辑表单** `views/PersonDetailView.vue`：`data-person-edit-field` 字段面恰 13
- *      ＋ 姓名两框同值派生两枚 `*_cht` ＝ 15 键面、零朝代输入。
+ *      ＋ 姓名两框同值派生两枚 `*_cht` ＋ `renowned_name`（可编辑面 16；视图输入框由
+ *      详情页 UI 另一单补）⇒ 与 `PERSON_EDITABLE_FIELDS` 逐字同集、零朝代输入。
  *
  * 纪律：**零真实网络** —— `setCloudFunctionTransport` 在**装载后立刻**注入：
  *   · `listPersonCards` ⇒ `{ok:true, rows:[]}`（索引就绪、`source:'card'`）；
@@ -314,7 +315,7 @@ try {
     (pickerCode.match(/(?:row|item|selectedRow|option)\s*\.\s*dynasty|dynasty\s*:/gi) || []).length === 0)
 
   /* ---------------- ④ 编辑表单 ---------------- */
-  console.log('\n[④ 编辑表单] 输入框 13 ＋ 姓名两框派生两键 = 15 键面、零朝代输入、零朝代预填')
+  console.log('\n[④ 编辑表单] 输入框 13 ＋ 姓名两框派生两键 ＋ `renowned_name`（视图待补）= 可编辑面 16、零朝代输入、零朝代预填')
   const detailSrc = fs.readFileSync(path.join(ROOT, 'src/views/PersonDetailView.vue'), 'utf8')
   const detailCode = detailSrc.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
   const editFields = [...detailCode.matchAll(/data-person-edit-field="([a-z_]+)"/g)].map((m) => m[1])
@@ -322,20 +323,29 @@ try {
   readings.push(`[④] 编辑表单字段=${JSON.stringify(editFields)} | PERSON_EDITABLE_FIELDS=${JSON.stringify(clientFields)}`)
   /* 姓名四键**不设四个输入框**：`family_name_cht` / `given_name_cht` 由「姓 / 名」两框
      **同值派生**（视图内成对分支单点组装：`fields.family_name_cht = family` /
-     `fields.given_name_cht = given`）⇒ 表单输入 13 件 ＋ 派生两键 ＝ 15 键面逐字同集。 */
+     `fields.given_name_cht = given`）⇒ 表单输入 13 件 ＋ 派生两键 ＝ 15 件；
+     **通称 `renowned_name`（2026-12-03 入可编辑面 16）的输入框由详情页 UI 另一单补** ⇒
+     本单把「表单未覆盖的键」**逐字钉死为恰此一键**（不是放宽成 ⊆ / 只看个数）：
+     视图补上输入框后本条必红、必须回来改判（届时 `EDIT_FORM_GAP` 收成 `[]`）。 */
   const DERIVED_CHT = ['family_name_cht', 'given_name_cht']
   const derivedCht =
     detailCode.includes('fields.family_name_cht = family') &&
     detailCode.includes('fields.given_name_cht = given')
   const coveredFields = [...editFields, ...DERIVED_CHT].sort()
-  check('编辑表单输入恰 13 件 ＋ 两枚 `*_cht` 由姓名两框同值派生 ⇒ 键面与 `PERSON_EDITABLE_FIELDS`（15 键）逐字同集',
+  const EDIT_FORM_GAP = ['renowned_name']
+  const uncoveredFields = clientFields.filter((key) => coveredFields.indexOf(key) === -1).sort()
+  const strayFields = coveredFields.filter((key) => clientFields.indexOf(key) === -1)
+  check('编辑表单输入恰 13 件 ＋ 两枚 `*_cht` 由姓名两框同值派生 ＋ `renowned_name`（视图另一单补框）⇒ 与 `PERSON_EDITABLE_FIELDS`（16 键）逐字同集（差集恰 `renowned_name`、零表外键）',
     editFields.length === 13 &&
       new Set(editFields).size === 13 &&
       derivedCht &&
-      JSON.stringify(coveredFields) === JSON.stringify([...clientFields].sort()),
-    `${editFields.length}+${DERIVED_CHT.length} vs ${clientFields.length} | derived=${derivedCht}`)
+      clientFields.length === 16 &&
+      JSON.stringify(uncoveredFields) === JSON.stringify(EDIT_FORM_GAP) &&
+      JSON.stringify(strayFields) === JSON.stringify([]) &&
+      JSON.stringify([...coveredFields, ...EDIT_FORM_GAP].sort()) === JSON.stringify([...clientFields].sort()),
+    `${editFields.length}+${DERIVED_CHT.length}+${EDIT_FORM_GAP.length} vs ${clientFields.length} | derived=${derivedCht} | gap=${JSON.stringify(uncoveredFields)} | stray=${JSON.stringify(strayFields)}`)
   check('编辑表单零朝代输入（`data-person-edit-field="dynasty"` 0 处）', !editFields.includes('dynasty'))
-  check('`PERSON_EDITABLE_FIELDS` 零 `dynasty`（15 键）', clientFields.length === 15 && !clientFields.includes('dynasty'), JSON.stringify(clientFields))
+  check('`PERSON_EDITABLE_FIELDS` 零 `dynasty`（16 键）', clientFields.length === 16 && !clientFields.includes('dynasty'), JSON.stringify(clientFields))
   check('视图转发真源（`EDIT_FIELDS = persons.PERSON_EDITABLE_FIELDS`）', detailCode.includes('const EDIT_FIELDS = persons.PERSON_EDITABLE_FIELDS'))
   check('视图零朝代预填 / 零朝代写值（`next.dynasty` / `editForm.dynasty` / `dynasty:` 全 0 处）',
     (detailCode.match(/next\.dynasty|editForm\.dynasty|dynasty\s*:/gi) || []).length === 0)

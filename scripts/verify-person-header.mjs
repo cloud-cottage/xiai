@@ -31,6 +31,12 @@
  *      （`family_name_cht` → `family_name`）；**绝不从 `name` 硬拆**；缺值 ⇒ `''` ⇒ 整項不渲染；
  *      详情投影 `normalizePersonDetail` / `localPersonDetailOf` 两处透传 `*_cht` 两键；
  *      负对照两条：① 取值链改成简体优先 ⇒ 翻红；② 取值链接成 `name` 硬拆 ⇒ 翻红。
+ *   C  **页首姓名：通称 `renowned_name` 有值 / 无值两态**（本单追加两条；A/B 原本无 h1 结构断言）
+ *      C1 有通称 ⇒ h1 内**双 span**、`data-person-renowned` 在前（`v-if` 门 ＋ 绑定在场）、
+ *         `data-person-name` 在后且内容 ＝ `{{ person.name }}`；取值单点（VM 恰 1 行
+ *         `textOf(item.renowned_name)`、h1 块零 snake 键）；**全页恰 1 个 h1**。
+ *      C2 无通称 ⇒ 静态等价渲染（抠掉门控 span）后 `data-person-renowned` **零命中**、
+ *         `data-person-name` 恰 1、h1 仍恰 1；负对照：内存删掉 `v-if` 门 ⇒ 由真翻假。
  *
  * 环境（与 `verify-card-author.mjs` 同一套假体，逐字取用、不另造第二套）：
  *   `import.meta.env` 构建期假体 ＋ `localStorage / window` 假体 ⇒ `personCards.js` 可在 Node 下
@@ -429,6 +435,66 @@ check(
     /textOf\(src\.family_name_cht\) \|\| textOf\(src\.family_name\)/.test(CARDS_SRC),
     /textOf\(src\.given_name_cht\) \|\| textOf\(src\.given_name\)/.test(CARDS_SRC)
   ]
+)
+
+/* ===========================================================================
+   C · 页首姓名：通称 `renowned_name` 有值 ⇒ 双 span（通称在前）／无值 ⇒ 零命中
+   （本单追加；A/B 无 h1 结构断言 ⇒ 这里一并把 `h1` 恰一钉住）
+   =========================================================================== */
+section('C', '页首 h1 姓名：有通称双 span（通称在前）／无通称零命中 ＋ 全页恰 1 个 h1')
+
+/* h1 整块（含开闭标签；注释在它之前 ⇒ 不掺进结构计数）。 */
+const H1_SRC = (() => {
+  const start = TPL_SRC.indexOf('<h1')
+  const end = TPL_SRC.indexOf('</h1>', start)
+  return start === -1 || end === -1 ? '' : TPL_SRC.slice(start, end + '</h1>'.length)
+})()
+
+/** **无值分支的静态等价渲染**：把 `v-if="person.renownedName"` 门控的那一枚 span 抠掉
+ *  （只吃单行、只吃本仓这一处写法 ⇒ 写法一改就抠不掉、判红，不会静默绿）。 */
+const renderNoRenowned = (src) =>
+  src.replace(/^[ \t]*<span v-if="person\.renownedName"[^\n]*<\/span>[ \t]*\n?/gm, '')
+
+check(
+  'C1',
+  '有通称 ⇒ h1 内**双 span** 且 `data-person-renowned` 在前（`v-if="person.renownedName"` 门 ＋ `{{ person.renownedName }}` 绑定）、`data-person-name` 在后且内容 ＝ `{{ person.name }}`；取值单点（视图 VM 恰 1 行 `textOf(item.renowned_name)`、h1 块零 snake 键）；全页恰 1 个 h1',
+  { spanCount: 2, renownedFirst: true, gate: true, nameBinding: true, vmSource: 1, snakeInH1: false, h1Count: 1 },
+  (() => {
+    const spans = H1_SRC.match(/<span[\s\S]*?<\/span>/g) || []
+    const idxR = H1_SRC.indexOf('data-person-renowned')
+    const idxN = H1_SRC.indexOf('data-person-name')
+    return {
+      spanCount: spans.length,
+      renownedFirst: idxR > -1 && idxN > -1 && idxR < idxN,
+      gate:
+        (H1_SRC.match(/<span v-if="person\.renownedName" data-person-renowned>\{\{ person\.renownedName \}\}<\/span>/g) ||
+          []).length === 1,
+      nameBinding:
+        spans.length === 2 && spans[1].includes('data-person-name') && spans[1].includes('{{ person.name }}'),
+      /* 取值单点：VM 恰 1 行；h1 块只读 camelCase 面、零第二套 snake 取名链。 */
+      vmSource: (VIEW_SRC.match(/renownedName: textOf\(item\.renowned_name\),/g) || []).length,
+      snakeInH1: H1_SRC.includes('renowned_name'),
+      h1Count: (TPL_SRC.match(/<h1/g) || []).length
+    }
+  })()
+)
+
+check(
+  'C2',
+  '无通称 ⇒ 静态渲染后 `data-person-renowned` **零命中**、`data-person-name` 恰 1（内容 ＝ `{{ person.name }}`）、h1 仍恰 1；负对照：内存删掉 `v-if` 门 ⇒ 零命中判据由真翻假',
+  { renowned: 0, name: 1, h1Count: 1, nameBinding: true, mutatedRenowned: 1 },
+  (() => {
+    const rendered = renderNoRenowned(H1_SRC)
+    const spans = rendered.match(/<span[\s\S]*?<\/span>/g) || []
+    const mutated = renderNoRenowned(H1_SRC.replace(' v-if="person.renownedName"', ''))
+    return {
+      renowned: (rendered.match(/data-person-renowned/g) || []).length,
+      name: (rendered.match(/data-person-name/g) || []).length,
+      h1Count: (rendered.match(/<h1/g) || []).length,
+      nameBinding: spans.length === 1 && spans[0].includes('{{ person.name }}'),
+      mutatedRenowned: (mutated.match(/data-person-renowned/g) || []).length
+    }
+  })()
 )
 
 /* --------------------------------------------------------------------- 汇总 */

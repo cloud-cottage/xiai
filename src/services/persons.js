@@ -345,6 +345,8 @@ function rowWithCardAttributes(row) {
     /* 调试闸门：CARD 缺席 ⇒ 属性字段一律清空（九位号 / CARD 快照未就绪时暴露遗漏依赖）。 */
     merged.family_name = ''
     merged.given_name = ''
+    /* **通称 / 享名（2026-12-03）**：与其余属性字段同门 —— CARD 缺席 ⇒ 清空。 */
+    merged.renowned_name = ''
     merged.courtesy_name = ''
     merged.art_name = ''
     merged.zhaihao = ''
@@ -357,6 +359,9 @@ function rowWithCardAttributes(row) {
   }
   merged.family_name = attrs.family_name
   merged.given_name = attrs.given_name
+  /* **通称 / 享名（2026-12-03）**：本地行零该键 ⇒ 必须在此显式搬运，否则名录行永远读不到
+     （CARD 索引行带值 ⇒ 原样上行；索引行缺键 ⇒ `attributesOfCardRow` 已归一成空串）。 */
+  merged.renowned_name = attrs.renowned_name
   merged.courtesy_name = attrs.courtesy_name
   merged.art_name = attrs.art_name
   merged.zhaihao = attrs.zhaihao
@@ -1527,7 +1532,7 @@ export { emptyPersonImportPayload }
    ============================================================================ */
 
 /**
- * **可编辑字段面（15 个）** —— 与服务端 `PERSON_EDIT_ALLOWED_KEYS`（除 `person_id`）
+ * **可编辑字段面（16 个）** —— 与服务端 `PERSON_EDIT_ALLOWED_KEYS`（除 `person_id`）
  * **同值**；客户端只按本表挑键转发（**未传的键根本不出现在载荷里**
  * ⇒ 服务端「未传 ＝ 不改」）。
  *
@@ -1539,6 +1544,8 @@ export { emptyPersonImportPayload }
  * 两框全空 ⇒ 前端拦（提示「姓與名不可全空」）。
  * 本表随之 **13 → 15**：去 `name` / `name_cht`、加四个姓名键；`dynasty` 早于本单退场
  * （S4-D），服务端写面亦已同步删除 ⇒ **两侧键面逐字同集（15）**。
+ * **通称 / 享名（2026-12-03）**：补 `renowned_name` ⇒ 本表 **15 → 16**，与服务端
+ * `PERSON_EDIT_ROW_KEYS` 仍**逐字同集（16）**（`name` / `name_cht` / `dynasty` 依旧不出）。
  * ★ 长度上限不在本层复制：一律沿服务端 `PERSON_EDIT_STRING_LIMITS`（四个姓名键各 40 字），
  *   超限由服务端值域门拒（前端只拦「两框全空」这一条服务端无法替前端判的规则）。
  */
@@ -1547,6 +1554,9 @@ export const PERSON_EDITABLE_FIELDS = Object.freeze([
   'given_name',
   'family_name_cht',
   'given_name_cht',
+  /* **通称 / 享名（2026-12-03）**：与服务端 `PERSON_EDIT_ROW_KEYS` 同批补入（15 → 16），
+     位置紧随姓名四键、与服务端键序逐字一致（J6 只按集合对拍，但键序照抄便于肉眼对拍）。 */
+  'renowned_name',
   'courtesy_name',
   'courtesy_alt_names',
   'art_name',
@@ -1644,7 +1654,7 @@ export function canEditPersonInfo(actor, personCode) {
  * `person_id` 必填）→ ③ `admin.js::adminWriteGate('updatePerson', …)`
  * （取证 → 过门；服务端依次跑**封闭键面 → 值域门 → 身份门 → 读行 → 存在性门 → 写入**）。
  *
- * @param {object} fields 载荷面：`person_id` ＋ 15 个可写字段（**未传的键 ＝ 不改**；
+ * @param {object} fields 载荷面：`person_id` ＋ 16 个可写字段（**未传的键 ＝ 不改**；
  *   空串 / 空数组 ＝ 清除）。数组欄（`PERSON_MULTI_VALUE_FIELDS`）在本层**单点拆项**：
  *   多行文本字符串 ⇒ 数组、空串 ⇒ `[]`、`null` ⇒ `null`（见 `normalizePersonMultiValue`）
  * @returns {Promise<{ok:true, row:object, changed:string[]}

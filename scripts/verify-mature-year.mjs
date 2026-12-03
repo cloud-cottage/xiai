@@ -7,12 +7,13 @@
  * `lib/cardPersonWrite.js`）。**不 require 任何 SDK、不发任何请求**。
  *
  * 判据（id 前缀 ＝ 分段）：
- *   S  **静态键面**：提案封闭键面 **18 → 19**、管理员编辑封闭键面 **15 可写字段**（允许键 16）、
- *      `CARD_WRITABLE_FIELDS`（16 → 17，紧貼 `birth_year`：**S4-C** 移出 `dynasty` ＋ 本单补镜像两键 `*_cht`）与 `cardFieldsOf`
+ *   S  **静态键面**：提案封闭键面 **18 → 19**、管理员编辑封闭键面 **16 可写字段**（允许键 17）、
+ *      `CARD_WRITABLE_FIELDS`（17 → 18，紧貼 `birth_year`：**S4-C** 移出 `dynasty` ＋ 补镜像两键 `*_cht`
+ *      ＋ 2026-12-03 补 `renowned_name`）与 `cardFieldsOf`
  *      投影**都含** `mature_year`；`personCardInputOf` 属性面含它；admin 侧 CARD 客户端
  *      **零集合句柄 / 零域名字面 / 零日志**；**字段映射表 `XIAI_TO_CARD_FIELDS` 覆盖 xiai
- *      全部 15 个可写键**（**零例外**：姓名四键入、`name` / `name_cht` / `dynasty` 出）
- *      且 15 个直映目标**全在**镜像 `CARD_WRITABLE_FIELDS` 内（`S12` / `S13`）。
+ *      全部 16 个可写键**（**零例外**：姓名四键入、`renowned_name` 补入；`name` / `name_cht` / `dynasty` 出）
+ *      且 16 个直映目标**全在**镜像 `CARD_WRITABLE_FIELDS` 内（`S12` / `S13`）。
  *   A  **管理员编辑先 CARD 后本地**：CARD 请求在本地写**之前**（时间线首项 ＝ `card`）、
  *      `source='xiai-admin-edit'`、CARD 成功后本地 `persist` 落 `mature_year`。
  *   B  **CARD 失败 ⇒ 整单拒、零本地写**：上游 `ok:false` / 网络抛错 / 密钥缺失（`CONFIG_MISSING`）
@@ -242,7 +243,7 @@ const adminUpdate = (payload) => adminOps.OPS.updatePerson(payload, ADMIN_IDENTI
 /* ===========================================================================
    S. 静态：三个封闭键面 ＋ CARD 投影面都含 `mature_year`
    =========================================================================== */
-console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / 管理员 16 / CARD 17 ＋ 投影面 ＋ 字段映射表' }))
+console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / 管理员 17 / CARD 18 ＋ 投影面 ＋ 字段映射表' }))
 {
   const PROPOSAL_EXPECTED = [
     'batch_id', 'target_person_id', 'family_name', 'given_name', 'courtesy_names', 'art_names',
@@ -253,16 +254,16 @@ console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / �
     { size: 19, same: true }, { size: userOps.PERSON_PROPOSAL_ALLOWED_KEYS.length, same: canon([...userOps.PERSON_PROPOSAL_ALLOWED_KEYS].sort()) === canon(PROPOSAL_EXPECTED.slice().sort()) })
   check('S2', '管理员单值表 `PERSON_EDIT_STRING_LIMITS.mature_year` ＝ 20',
     20, adminOps.PERSON_EDIT_STRING_LIMITS.mature_year)
-  check('S3', '管理员封闭键面 **15 可写字段**：允许键 16 ＝ 身份键 1 ＋ 15；回包白名单 15（姓名四键入、`name` / `name_cht` / `dynasty` 出）',
-    { allowed: 16, row: 15, inAllowed: true, inRow: true },
+  check('S3', '管理员封闭键面 **16 可写字段**：允许键 17 ＝ 身份键 1 ＋ 16；回包白名单 16（姓名四键入、`renowned_name` 补入；`name` / `name_cht` / `dynasty` 出）',
+    { allowed: 17, row: 16, inAllowed: true, inRow: true },
     {
       allowed: adminOps.PERSON_EDIT_ALLOWED_KEYS.length,
       row: adminOps.PERSON_EDIT_ROW_KEYS.length,
       inAllowed: adminOps.PERSON_EDIT_ALLOWED_KEYS.indexOf('mature_year') !== -1,
       inRow: adminOps.PERSON_EDIT_ROW_KEYS.indexOf('mature_year') !== -1
     })
-  check('S4', 'CARD 可写字段 `CARD_WRITABLE_FIELDS` **16 → 17**（**S4-C** 移出 `dynasty`；本单另补镜像两键 `family_name_cht` / `given_name_cht`）且 `mature_year` **紧貼 `birth_year` 之后**',
-    { size: 17, adjacent: true },
+  check('S4', 'CARD 可写字段 `CARD_WRITABLE_FIELDS` **17 → 18**（**S4-C** 移出 `dynasty`、补镜像两键 `family_name_cht` / `given_name_cht`；2026-12-03 补 `renowned_name`）且 `mature_year` **紧貼 `birth_year` 之后**',
+    { size: 18, adjacent: true },
     {
       size: cardApi.CARD_WRITABLE_FIELDS.length,
       adjacent: cardApi.CARD_WRITABLE_FIELDS.indexOf('mature_year') === cardApi.CARD_WRITABLE_FIELDS.indexOf('birth_year') + 1
@@ -321,15 +322,15 @@ console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / �
   check('S11', '本套件哨兵在位：`XIAI_NO_REAL_CARD=1` ＋ `NODE_ENV=test` 由套件驱动器叠加', '1', process.env.XIAI_NO_REAL_CARD)
   /* --- 字段映射表（本单）：单点、全覆盖、目标键全在上游写面内 --- */
   const MAP_KEYS = Object.keys(cardPersonWrite.XIAI_TO_CARD_FIELDS)
-  check('S12', '字段映射表 `XIAI_TO_CARD_FIELDS` **覆盖全部 15 个管理员可写键**（零遗漏）且恰 15 键、`name_cht` **已不在表内**（例外分支作废 ⇒ 15 键零例外同名直映）',
-    { size: 15, missing: [], nameChtAbsent: true },
+  check('S12', '字段映射表 `XIAI_TO_CARD_FIELDS` **覆盖全部 16 个管理员可写键**（零遗漏）且恰 16 键、`name_cht` **已不在表内**（例外分支作废 ⇒ 16 键零例外同名直映）',
+    { size: 16, missing: [], nameChtAbsent: true },
     {
       size: MAP_KEYS.length,
       missing: adminOps.PERSON_EDIT_ROW_KEYS.filter((key) => MAP_KEYS.indexOf(key) === -1),
       nameChtAbsent: cardPersonWrite.XIAI_TO_CARD_FIELDS.name_cht === undefined
     })
-  check('S13', 'CARD 写面 `CARD_WRITE_FACE`（由映射表派生、恰 15 键）**全在**镜像 `CARD_WRITABLE_FIELDS` 内（本单已补 `family_name_cht` / `given_name_cht` 两镜像键），且**不含** `name_cht`',
-    { size: 15, subset: true, noNameCht: true, chtKeys: true },
+  check('S13', 'CARD 写面 `CARD_WRITE_FACE`（由映射表派生、恰 16 键）**全在**镜像 `CARD_WRITABLE_FIELDS` 内（已补 `family_name_cht` / `given_name_cht` 两镜像键 ＋ `renowned_name`），且**不含** `name_cht`',
+    { size: 16, subset: true, noNameCht: true, chtKeys: true },
     (() => {
       const face = cardPersonWrite.CARD_WRITE_FACE
       return {
@@ -506,7 +507,7 @@ check('C4', '顺序：CARD 请求是时间线**首项**，且此刻**零本地�
 }
 
 /* --- C8–C11：**退场键 `name` / `name_cht` 整单拒**（原「`name_cht` 例外：不进 CARD 载荷、
-       却照落本地」分支**作废** —— 键面已收成 15 键，退场键连载荷都进不了门） --- */
+       却照落本地」分支**作废** —— 键面已收成 16 键，退场键连载荷都进不了门） --- */
 resetAdmin()
 resetCard('ok')
 const C8 = await adminUpdate({ person_id: 'PR000000001', name: '改名後', name_cht: '改名後', mature_year: '1850' })

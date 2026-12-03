@@ -38,6 +38,7 @@
  * │ given_name         │ given_name         │ 同名直映（plain【名】）          │
  * │ family_name_cht    │ family_name_cht    │ 同名直映（繁体【姓】）           │
  * │ given_name_cht     │ given_name_cht     │ 同名直映（繁体【名】）           │
+ * │ renowned_name      │ renowned_name      │ 同名直映（通称 / 享名）          │
  * │ courtesy_name      │ courtesy_name      │ 同名直映                         │
  * │ art_name           │ art_name           │ 同名直映                         │
  * │ zhaihao            │ zhaihao            │ 同名直映                         │
@@ -50,7 +51,7 @@
  * │ death_year         │ death_year         │ 同名直映                         │
  * │ courtesy_alt_names │ courtesy_alt_names │ 同名直映（数组）                 │
  * └────────────────────┴────────────────────┴──────────────────────────────────┘
- * ⇒ 恰 15 个 xiai 管理员可写键全部登记在册（**全部同名直映、零例外**），**无遗漏**；
+ * ⇒ 恰 16 个 xiai 管理员可写键全部登记在册（**全部同名直映、零例外**），**无遗漏**；
  *   `scripts/verify-mature-year.mjs` 的 `S12` 机械断言 `PERSON_EDIT_ROW_KEYS` ⊆ 本表键面，
  *   xiai 侧再扩键而本表未跟 ⇒ 断言当场报红（不让映射静默漂移）。
  *
@@ -77,11 +78,12 @@
  * 如实记（免得把上游行为说错）：card-api `updatePersonFields` 里的 `isBlankValue` 跳过
  * **只作用于 `STRING_FIELDS`**（`gender` / `cbdb_id` / `years_lived` / `birth_era_text` /
  * `death_era_text` / `native_place_chs` / `biography_chs` / `family_name_cht` /
- * `given_name_cht`）—— 本表 15 个映射键里**恰有两个在其中**（`family_name_cht` /
- * `given_name_cht`：上游自己就不写空值），其余 13 键**不在** `STRING_FIELDS` 里，即 card-api
+ * `given_name_cht` / `renowned_name`）—— 本表 16 个映射键里**恰有三个在其中**
+ * （`family_name_cht` / `given_name_cht` / `renowned_name`：上游自己就不写空值），
+ * 其余 13 键**不在** `STRING_FIELDS` 里，即 card-api
  * 对它们其实**接受 `null`**（会真的清掉 CARD 值）。所以「清空同步不到 CARD」是**本写件侧
  * 自加的口径**，不是上游强制；上游强制的那半边只覆盖 `STRING_FIELDS`（与本表的交集恰是
- * 上述两键）。
+ * 上述三键）。
  */
 
 /** CARD API 入口（运行时配置，代码内零域名；与 `cardApi.js` 同名同值）。 */
@@ -96,9 +98,10 @@ const CARD_UPDATED_BY = 'xiai-admin-edit'
 /**
  * **字段映射表（xiai 键 ⇒ CARD 键）—— 唯一真源、单点可查**（表格式注释见文件头）。
  *
- * **零 `null` 例外**：15 键**全部同名直映**（原 `name_cht: null` 例外已随「姓 / 名两框」
+ * **零 `null` 例外**：16 键**全部同名直映**（原 `name_cht: null` 例外已随「姓 / 名两框」
  * 作废 —— 拆字由表单侧完成，本件零猜测）。
- * 键面＝ xiai 管理员可写全集 15 键（`xiai-admin-token/lib/ops.js::PERSON_EDIT_ROW_KEYS`）。
+ * 键面＝ xiai 管理员可写全集 16 键（`xiai-admin-token/lib/ops.js::PERSON_EDIT_ROW_KEYS`）。
+ * **通称 / 享名（2026-12-03）**：`renowned_name` 同名直映（不参与 `name` 重算）。
  * @type {Readonly<Record<string, string>>}
  */
 const XIAI_TO_CARD_FIELDS = Object.freeze({
@@ -107,6 +110,8 @@ const XIAI_TO_CARD_FIELDS = Object.freeze({
   given_name: 'given_name',
   family_name_cht: 'family_name_cht',
   given_name_cht: 'given_name_cht',
+  /* **通称 / 享名（2026-12-03）**：同名直映；空值走 `clear` 显式通道（不冲已有值）。 */
+  renowned_name: 'renowned_name',
   courtesy_name: 'courtesy_name',
   art_name: 'art_name',
   zhaihao: 'zhaihao',
@@ -121,14 +126,14 @@ const XIAI_TO_CARD_FIELDS = Object.freeze({
 })
 
 /**
- * 本写件的**封闭 CARD 字段面**（＝映射表的全部目标键，**恰 15 键**；由映射表派生，
+ * 本写件的**封闭 CARD 字段面**（＝映射表的全部目标键，**恰 16 键**；由映射表派生，
  * **不另抄第二份**）。越界键一律不送：`cardUpdateFields` 见到面外键 ⇒ `INVALID_ARG`
  * （fail-closed —— 静默丢键会造出「本地有、CARD 无」的漂移，正是本单要修的病）。
- * 与上游 `card-api/lib/ops.js::WRITABLE_FIELDS` 的交集关系：这 15 键**逐字都在**其内
+ * 与上游 `card-api/lib/ops.js::WRITABLE_FIELDS` 的交集关系：这 16 键**逐字都在**其内
  * （`family_name_cht` / `given_name_cht` 于 2026-11-15 经 `STRING_FIELDS` 并入，见
- * `docs/card-person-cht-fields-ruling-2026-11-15.md`）。**已知不齐**：仓内镜像
- * `xiai-user-token/lib/cardApi.js::CARD_WRITABLE_FIELDS` 仍是 16 键、**尚缺这两键**
- * （镜像落后于上游；本件不改它 —— 属另一单的文件）。
+ * `docs/card-person-cht-fields-ruling-2026-11-15.md`；`renowned_name` 于 2026-12-03
+ * 双列基 `WRITABLE_FIELDS` ＋ `STRING_FIELDS`）。仓内镜像
+ * `xiai-user-token/lib/cardApi.js::CARD_WRITABLE_FIELDS` 同批补 `renowned_name`。
  * @type {Readonly<string[]>}
  */
 const CARD_WRITE_FACE = Object.freeze(Object.values(XIAI_TO_CARD_FIELDS).filter((key) => typeof key === 'string'))
