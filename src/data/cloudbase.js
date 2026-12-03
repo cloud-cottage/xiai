@@ -604,6 +604,15 @@ const intOrNull = (value) => {
   const parsed = num(value)
   return parsed === null || !Number.isFinite(parsed) ? null : Math.round(parsed)
 }
+/**
+ * **人物年份归一（S4-D）**：整数或 `null`；**缺值的两种形状 `0` 与 `null` 一律归空 `null`**
+ * （`0` 不是公元元年，是「缺值」的另一种写法 —— 上屏必须与 `null` 同样返空串 / 空分期）。
+ * 与 `intOrNull` 的差别只在 `0`：`intOrNull(0) → 0`，本函数 `0 → null`。
+ */
+const personYearOrNull = (value) => {
+  const parsed = intOrNull(value)
+  return parsed === null || parsed === 0 ? null : parsed
+}
 const boolOrFalse = (value) => value === true
 
 /** 归档区（`provenance`）按开关剥离；**其余键逐字保留**。 */
@@ -1038,7 +1047,7 @@ export function normalizePersonRow(doc, options = {}) {
   const row = withoutArchive(doc || {}, options.keepProvenance === true)
   const id = text(firstOf(row.id, row._id))
   const asArray = (value) => (Array.isArray(value) ? value.map((item) => text(item)).filter((item) => item !== '') : [])
-  return {
+  const out = {
     ...row,
     _id: text(row._id),
     id,
@@ -1048,25 +1057,26 @@ export function normalizePersonRow(doc, options = {}) {
     courtesy_names: asArray(row.courtesy_names),
     art_names: asArray(row.art_names),
     alias_names: asArray(row.alias_names),
-    birth_year: intOrNull(row.birth_year),
-    death_year: intOrNull(row.death_year),
+    birth_year: personYearOrNull(row.birth_year),
+    death_year: personYearOrNull(row.death_year),
+    /* **成熟年代（S3/S4）**：与生卒同一归一（`0` / `null` / 缺键 ⇒ `null` ＝空）。 */
+    mature_year: personYearOrNull(row.mature_year),
     years_lived: intOrNull(row.years_lived),
     birth_era_text: text(row.birth_era_text),
     death_era_text: text(row.death_era_text),
-    /* **v1.108（印人姓名字段契約）**：遷移後的**新真源 8 鍵顯式歸一** —— 不再靠 `...row` 透傳：
-       單值（`courtesy_name` / `art_name` / `biehao_text` / `zhaihao` / `dynasty` /
-       `dynasty_source`）⇒ 文本（NULL / 缺鍵 ⇒ `''`）；多值（`courtesy_alt_names` /
-       `zhaihao_alts`）⇒ 字符串數組（缺鍵 / 非數組 ⇒ `[]`，逐項 trim、空值丟棄）。
-       舊三數組（`courtesy_names` / `art_names` / `alias_names`）**原文保留、並存兼容**。
-       `dynasty` 的「空 ⇒ 待考」是**展示口徑**，不在數據層改寫值。 */
+    /* **v1.108（印人姓名字段契約）**：遷移後的**新真源鍵顯式歸一** —— 不再靠 `...row` 透傳：
+       單值（`courtesy_name` / `art_name` / `biehao_text` / `zhaihao`）⇒ 文本（NULL / 缺鍵 ⇒ `''`）；
+       多值（`courtesy_alt_names` / `zhaihao_alts`）⇒ 字符串數組（缺鍵 / 非數組 ⇒ `[]`，
+       逐項 trim、空值丟棄）。舊三數組（`courtesy_names` / `art_names` / `alias_names`）
+       **原文保留、並存兼容**。
+       **S4-D：人物朝代字段退場** —— `dynasty` / `dynasty_source` 兩鍵**不再顯式歸一**，
+       並在函數尾對 `...row` 透傳過來的殘留鍵**顯式刪除**（見函數末 `delete` 兩行）。 */
     courtesy_name: text(row.courtesy_name),
     courtesy_alt_names: asArray(row.courtesy_alt_names),
     art_name: text(row.art_name),
     biehao_text: text(row.biehao_text),
     zhaihao: text(row.zhaihao),
     zhaihao_alts: asArray(row.zhaihao_alts),
-    dynasty: text(row.dynasty),
-    dynasty_source: text(row.dynasty_source),
     gender: text(row.gender),
     cbdb_id: text(row.cbdb_id),
     card_id: text(row.card_id),
@@ -1083,6 +1093,12 @@ export function normalizePersonRow(doc, options = {}) {
     created_at: text(row.created_at),
     updated_at: text(firstOf(row.updated_at, row.created_at))
   }
+  /* **S4-D：人物朝代字段退场** —— `...row` 会把库里 / 云端残留的 `dynasty` 与 `dynasty_source`
+     原样透传过来 ⇒ 在此**显式删除**，保证产出行**键面零朝代**（不依赖「字段已从库里删掉」
+     这一外部前提）。年份两鍵（`birth_year` / `death_year`）的 `intOrNull` 归一**一字未动**。 */
+  delete out.dynasty
+  delete out.dynasty_source
+  return out
 }
 
 /**

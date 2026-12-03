@@ -162,8 +162,8 @@ const CLIENT_FIELDS = (() => {
 })()
 check(
   'D1',
-  '`PERSON_EDITABLE_FIELDS` 含 `mature_year`（13 → 14）',
-  { has: true, count: 14 },
+  '`PERSON_EDITABLE_FIELDS` 含 `mature_year`（15 键：姓名四键入、`name` / `name_cht` / `dynasty` 出）',
+  { has: true, count: 15 },
   { has: (CLIENT_FIELDS || []).indexOf('mature_year') !== -1, count: (CLIENT_FIELDS || []).length }
 )
 const ATTRIBUTE_KEYS = (() => {
@@ -174,8 +174,8 @@ const ATTRIBUTE_KEYS = (() => {
 })()
 check(
   'D2',
-  '`ATTRIBUTE_KEYS` 含 `mature_year`（不收就投影裁掉）',
-  { has: true, count: 13 },
+  '`ATTRIBUTE_KEYS` 含 `mature_year`（13 → 12：S4-D 去 `dynasty`；不收就投影裁掉）',
+  { has: true, count: 12 },
   { has: (ATTRIBUTE_KEYS || []).indexOf('mature_year') !== -1, count: (ATTRIBUTE_KEYS || []).length }
 )
 const NORMALIZE_BODY = sliceBetween(CARDS_SRC, 'function normalizePersonDetail(', '/** 本地行 ⇒ 详情同形')

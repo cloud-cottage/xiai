@@ -79,7 +79,14 @@ const CARD_WRITABLE_FIELDS = Object.freeze([
   'death_year',
   'native_place',
   'biography',
-  'tags'
+  'tags',
+  /* **繁体【姓】【名】（2026-11-15 已并入上游；本镜像同批补齐）**：真源
+     `card-api/lib/ops.js` 把它们收在 `STRING_FIELDS`、经 `WRITABLE_FIELDS.push(...STRING_FIELDS)`
+     落到写面尾部 ⇒ 这里**照上游相对次序追加在末尾**（只补镜像、不改行为；键序即契约，
+     不插队）。**只补这两个**：上游 `STRING_FIELDS` 里其余 7 键（`gender` / `cbdb_id` …
+     `biography_chs`）不在本镜像面内，本单不动。 */
+  'family_name_cht',
+  'given_name_cht'
 ])
 
 /** 结构化判别码（上游同名码逐字透传；本文件自造的两个见注）。 */
@@ -627,7 +634,7 @@ function asYear(value) {
  * 把上游索引行收成**封闭键面**（基 12 键；`includeBiehao` 再 2 键）。
  * 值不做业务改写：文本键 trim 成串（缺 / null ⇒ `''`），`tags` / `zhaihao_alts` 取字符串数组，
  * 两个年份键按 `asYear` 归一（缺 ⇒ `0`）。
- * @param {object} row 上游行（或本地 `xiai_persons` 行的同形投影，见 `localPersonIndexRowOf`）
+ * @param {object} row 上游行（或只读快照 `xiai_person_snapshots` 行的同形投影，见 `localPersonIndexRowOf`）
  * @param {boolean} includeBiehao 是否带別號两键
  * @returns {object} 12 或 14 键的行
  */
@@ -659,7 +666,7 @@ function cardIndexRowOf(row, includeBiehao) {
 /**
  * 读 CARD 全量人物索引（`getIndex`；**只读、零写**）。
  *
- * 失败一律收成 `{ok:false, code}`（调用方据此决定降级本地 / 报错）：
+ * 失败一律收成 `{ok:false, code}`（调用方据此决定降级只读快照 / 报错）：
  *   · 网络异常 / 超时 / 非 2xx / 回包缺 `rows` ⇒ `UPSTREAM_ERROR`（**不含上游原文**）；
  *   · 密钥 / 基址没配 ⇒ `CONFIG_MISSING`（与写路径同码，便于运维分流）；
  *   · 入参不合 ⇒ `INVALID_ARG`。
@@ -687,7 +694,7 @@ async function cardGetIndex(options) {
     } catch (error) {
       /* **读面降级（与写面 fail-closed 相区别）**：`request` 在「哨兵已设 ＋ 未注入假传输」时
          会**抛错**（写面靠这个抛错把漏注入暴露成红）。索引读面是**只读降级面** —— 调用方
-         有显式的本地回落（`source:'local-fallback'`），所以这里把抛错收成结构化失败：
+         有显式的本地回落（`source:'snapshot'`），所以这里把抛错收成结构化失败：
          抛错与 `{ok:false}` 都**零请求**（绝不悄悄打真网），但读面不该因一次配置/注入缺失
          就让整页名录 500。写面（`cardUpsertPerson` 等）**不吞**该抛错。 */
       return { ok: false, code: CARD_CODES.UPSTREAM_ERROR }

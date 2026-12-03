@@ -10,14 +10,14 @@
  *
  * 断言面（十三组；每条可机械判负）：
  *   R0. 冻结键面逐字：`PUBLIC_OPS` 恰 9 成员；两个新 op 的载荷 / 回包键面（1 / 4 / 1 / 2）；
- *       索引行基面 **12 键** ＋ 別號追加 2 键；`source` 字面值 `local-fallback`。
+ *       索引行基面 **12 键** ＋ 別號追加 2 键；`source` 字面值 `snapshot`。
  *   R1. `listPersonCards` **CARD 路**：573 行 × **12 键**、回包恰 4 键（**无 `source`**）、
  *       `count === rows.length`、`generated_at` 即上游值（**零写**）；
  *       **R1b（本单新增）**：索引行**必含 `birth_year` / `mature_year` 两键**（缺一即红）、
  *       值恒为**数字**（缺值 `0`），赵之谦行 `birth_year = 1829`。
  *   R2. `include_biehao:true` ⇒ 行 **14 键**（基 12 ＋ `biehao_text` / `zhaihao_alts`），別號原文在。
  *   R3. **CARD 超时（abort）** ⇒ 降级本地：570 行、**12 键**（与主路**逐键同形**，
- *       两个年份键同样在场、值为数字）、`source:'local-fallback'`、
+ *       两个年份键同样在场、值为数字）、`source:'snapshot'`、
  *       回包恰 5 键（**不冒充 CARD 结果、不回空数组冒充成功**）。
  *   R4. `getPersonCard({person_id:'PR000000310'})` ⇒ **本地编号经 `card_id` 映射**命中赵之谦
  *       （`courtesy_name` ＝ `撝叔`），回包恰 2 键。
@@ -33,7 +33,7 @@
  *   R9. **索引缓存生效**：`resetCardIndexCache()` 后连打两次 ⇒ `getIndex` **只调 1 次**；
  *       `include_biehao` 两个键面**各一份**（互不顶替）。
  *   R10. **错误结果不入缓存**：CARD 失败（降级）后恢复 ⇒ 下一次立刻再打 CARD 并回到 CARD 路。
- *   R11. `getPersonCard` 在 **CARD 不可用**时降级本地（`source:'local-fallback'`，恰 3 键）。
+ *   R11. `getPersonCard` 在 **CARD 不可用**时降级本地（`source:'snapshot'`，恰 3 键）。
  *   R12. 载荷门：未知键 / 身份类键 ⇒ `INVALID_FIELD`；`include_biehao` 非布尔 ⇒ `INVALID_VALUE`；
  *       缺 `person_id` ⇒ `MISSING_REQUIRED`；**判定早于任何读**（读计数 0、CARD 调用 0）。
  *   R13. 全程**零写入**（假 DB 的写账恒 0）。
@@ -303,7 +303,25 @@ cardRows.push({
 cardRows.push({ person_id: '900000572', name: '測外二', family_name: '測', given_name: '外二', courtesy_name: '', art_name: '', zhaihao: '', dynasty: '清', tags: [], cbdb_id: '' })
 cardRows.push({ person_id: '900000573', name: '測外三', family_name: '測', given_name: '外三', courtesy_name: '', art_name: '', zhaihao: '', dynasty: '清', tags: [], cbdb_id: '' })
 
-const store = createStore(localRows)
+/* 只读快照 `xiai_person_snapshots`（**S4-A 降级源**；行形逐字取
+   `scripts/snapshot-persons.mjs` 落的形态：`{_id, person_id, attrs, captured_at, source:'card'}`，
+   `attrs` ＝ CARD 行**去掉 `person_id`** 的全量属性面）。
+   离线段的口径与本地侧同尺：**570 行镜像**（只含面镜里有的人 ⇒ R8b「只在 CARD 的人查不到」
+   负对照原样成立；3 个只属 CARD 的人**不进**快照）。 */
+const snapshotRows = cardRows.slice(0, LOCAL_COUNT).map((row) => {
+  const attrs = Object.assign({}, row)
+  delete attrs.person_id
+  return {
+    __collection: 'xiai_person_snapshots',
+    _id: row.person_id,
+    person_id: row.person_id,
+    attrs,
+    captured_at: '2026-11-30T00:00:00.000Z',
+    source: 'card'
+  }
+})
+
+const store = createStore([...localRows, ...snapshotRows])
 ops.setOpsDbProvider(store.provider)
 const fakeCard = installFakeCard(createFakeCard({ persons: cardRows }))
 
@@ -336,7 +354,7 @@ section('R0', '冻结键面：PUBLIC_OPS 恰 9 ／ 两 op 载荷与回包 ／ �
     rowKeyCount: 12,
     yearKeysAfterZhaihao: ['birth_year', 'mature_year'],
     biehaoKeys: ['biehao_text', 'zhaihao_alts'],
-    fallback: 'local-fallback'
+    fallback: 'snapshot'
   }, {
     listAllowed: sorted(sealCards.LIST_PERSON_CARDS_ALLOWED_KEYS),
     listSuccess: sorted(sealCards.LIST_PERSON_CARDS_SUCCESS_KEYS),
@@ -350,7 +368,7 @@ section('R0', '冻结键面：PUBLIC_OPS 恰 9 ／ 两 op 载荷与回包 ／ �
       sealCards.PERSON_CARD_ROW_KEYS.indexOf('zhaihao') + 3
     ),
     biehaoKeys: sorted(sealCards.PERSON_CARD_BIEHAO_KEYS),
-    fallback: sealCards.PERSON_CARD_SOURCE_LOCAL
+    fallback: sealCards.PERSON_CARD_SOURCE_SNAPSHOT
   })
 }
 
@@ -424,18 +442,18 @@ section('R2', 'include_biehao:true ⇒ 行 14 键（biehao_text / zhaihao_alts�
 }
 
 /* ===========================================================================
-   R3：CARD 超时 ⇒ 降级本地（570 行、12 键＝与主路逐键同形、source:'local-fallback'、恰 5 键）
+   R3：CARD 超时 ⇒ 降级本地（570 行、12 键＝与主路逐键同形、source:'snapshot'、恰 5 键）
    =========================================================================== */
-section('R3', 'CARD 超时（abort）⇒ 降级本地 570 行 ＋ source="local-fallback"（不冒充 CARD）')
+section('R3', 'CARD 超时（abort）⇒ 降级本地 570 行 ＋ source="snapshot"（不冒充 CARD）')
 {
   fakeCard.setMode('abort')
   cardApi.resetCardIndexCache()
   const reply = await publicCall('listPersonCards')
   const rows = Array.isArray(reply.rows) ? reply.rows : []
-  check('R3', '`listPersonCards` **CARD 超时** ⇒ 降级本地：**570 行 × 12 键**（与主路**同形**：两个年份键在场、值为数字 `0` / 本地值）、回包**恰 5 键**（＋`source`）、`source="local-fallback"`、`count === rows.length`', {
+  check('R3', '`listPersonCards` **CARD 超时** ⇒ 降级本地：**570 行 × 12 键**（与主路**同形**：两个年份键在场、值为数字 `0` / 本地值）、回包**恰 5 键**（＋`source`）、`source="snapshot"`、`count === rows.length`', {
     keys: 'count,generated_at,ok,rows,source',
     ok: true,
-    source: 'local-fallback',
+    source: 'snapshot',
     count: 570,
     rowCount: 570,
     countEqualsRows: true,
@@ -593,7 +611,7 @@ section('R8', 'CARD 不可用 ⇒ suggestAuthors 降级本地（趙之謙 命中
   const reply = await publicCall('suggestAuthors', { name: '趙之謙', limit: 5 })
   const candidates = Array.isArray(reply.candidates) ? reply.candidates : []
   const top = candidates[0] || null
-  check('R8', '`suggestAuthors` 在 **CARD 不可用**时仍工作（降级本地 `xiai_persons`）：`趙之謙` 命中、`person_id` 取本地行的 `card_id`', {
+  check('R8', '`suggestAuthors` 在 **CARD 不可用**时仍工作（降级只读快照 `xiai_person_snapshots`）：`趙之謙` 命中、`person_id` 取快照行的 `person_id`', {
     ok: true,
     query: '趙之謙',
     candidateCount: 1,
@@ -605,7 +623,7 @@ section('R8', 'CARD 不可用 ⇒ suggestAuthors 降级本地（趙之謙 命中
     top: top && { person_id: top.person_id, matched_field: top.matched_field, score: top.score }
   })
   const onlyCardPerson = await publicCall('suggestAuthors', { name: '錢坫', limit: 5 })
-  check('R8b', '负对照：同刻「只在 CARD 有的人」（`錢坫`）**查不到** ⇒ 证明当前候选源确实是本地镜像（不是 CARD 缓存）', {
+  check('R8b', '负对照：同刻「只在 CARD 有的人」（`錢坫`）**查不到** ⇒ 证明当前候选源确实是只读快照（不是 CARD 缓存）', {
     ok: true,
     candidateCount: 0,
     candidates: []
@@ -657,7 +675,7 @@ section('R10', '失败不缓存：CARD 失败降级后恢复 ⇒ 下一次立刻
   const recovered = await publicCall('listPersonCards')
   const afterRecover = indexCalls()
   check('R10', '**错误结果不入缓存**：失败轮降级（`source` 在位）后立刻恢复 ⇒ 下一轮**重新请求 CARD**（调用数 1 → 2）并回到 CARD 路（**无 `source`**、573 行）', {
-    degradedSource: 'local-fallback',
+    degradedSource: 'snapshot',
     degradedRows: 570,
     afterFailCalls: 1,
     recoveredKeys: 'count,generated_at,ok,rows',
@@ -675,17 +693,17 @@ section('R10', '失败不缓存：CARD 失败降级后恢复 ⇒ 下一次立刻
 }
 
 /* ===========================================================================
-   R11：getPersonCard 在 CARD 不可用时降级本地（source:'local-fallback'）
+   R11：getPersonCard 在 CARD 不可用时降级本地（source:'snapshot'）
    =========================================================================== */
 section('R11', 'getPersonCard 在 CARD 不可用时降级本地（恰 3 键 ＋ source）')
 {
   fakeCard.setMode('down')
   cardApi.resetCardIndexCache()
   const reply = await publicCall('getPersonCard', { person_id: ZHAO_LOCAL_ID })
-  check('R11', '`getPersonCard`（CARD 不可用）⇒ 降级本地行投影：`source="local-fallback"`、恰 3 键、`courtesy_name="撝叔"`、`person_id` 仍为九位号', {
+  check('R11', '`getPersonCard`（CARD 不可用）⇒ 降级本地行投影：`source="snapshot"`、恰 3 键、`courtesy_name="撝叔"`、`person_id` 仍为九位号', {
     keys: 'ok,person,source',
     ok: true,
-    source: 'local-fallback',
+    source: 'snapshot',
     personId: ZHAO_CARD_ID,
     courtesy: ZHAO_COURTESY,
     hasBiography: true

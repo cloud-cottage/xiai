@@ -5133,7 +5133,7 @@ async function onImageBookChange(imageId, event) {
       </div>
     </div>
 
-    <!-- **校驗作者彈窗（本單）**：候选列表（姓名 / 朝代 / 命中字段中文名 / 分数）＋ 三态反馈。
+    <!-- **校驗作者彈窗（本單）**：候选列表（姓名 / 命中字段中文名 / 分数）＋ 三态反馈。
          · 查询词：有当前作者名 ⇒ 打开即按 `face_id` 查；无 ⇒ 出输入框由用户填姓名再查；
          · 空态「暫無合適人選」只在**查询成功且零候选**时出现（查询失败走
            `data-author-verify-error`，**不以空列表冒充**）；
@@ -5196,9 +5196,10 @@ async function onImageBookChange(imageId, event) {
             <span class="author-verify__name" data-author-verify-candidate-name>
               {{ candidate.display_name || '佚名' }}
             </span>
-            <span class="author-verify__meta" data-author-verify-candidate-dynasty>
-              {{ candidate.dynasty || '—' }}
-            </span>
+            <!-- S4-D：作者候选行**拿不到年份**（`normalizeAuthorCandidate` 收窄后的键面只有
+                 `person_id / display_name / matched_field / matched_value / score / is_current`，
+                 既无 `birth_year` 也无 `mature_year`）⇒ 派生分期无从派生 ⇒ 原「朝代」span
+                 整片退场（本页候选面**零 `dynasty` 读取**）。 -->
             <span class="author-verify__meta" data-author-verify-candidate-field>
               {{ authorVerifyFieldLabel(candidate.matched_field) }}
             </span>

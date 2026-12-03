@@ -42,6 +42,10 @@
  */
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { buildPersonIndex, searchPersons, groupPersonsByInitial } from '../services/personSearch.js'
+/* **行內分期片段（S4-D）**：原「朝代」（`row.dynasty`）改**派生分期**，判年單點
+   `utils/periodFromYear.js::periodLabel`（`mature_year` 能派 ⇒ 用它，否則 `birth_year`；
+   派生不出 ⇒ `''` ⇒ 該片**不渲染**，行內姓名 / 字號照常上屏）。 */
+import { periodLabel } from '../utils/periodFromYear.js'
 import { useEscToClose } from '../utils/useEscToClose.js'
 
 const props = defineProps({
@@ -92,9 +96,10 @@ function artOf(row) {
   return firstOf(row.courtesy_names) || firstOf(row.art_names)
 }
 
-/** 朝代（无 ⇒ 空串）。 */
-function dynastyOf(row) {
-  return !row || typeof row !== 'object' || !row.dynasty ? '' : String(row.dynasty).trim()
+/** 分期（**由 `mature_year`／`birth_year` 派生**；派生不出 ⇒ 空串 ⇒ 該片不渲染）。 */
+function periodOf(row) {
+  if (!row || typeof row !== 'object') return ''
+  return periodLabel(row.mature_year || row.birth_year)
 }
 
 /* ------------------------------ 当前选中态 ------------------------------ */
@@ -328,7 +333,7 @@ defineExpose({ open, query, groups, activeIndex })
         <span v-if="selectedRow" class="pp__value">
           <span class="pp__name">{{ nameOf(selectedRow) }}</span>
           <span v-if="artOf(selectedRow) && artOf(selectedRow) !== nameOf(selectedRow)" class="pp__art">{{ artOf(selectedRow) }}</span>
-          <span v-if="dynastyOf(selectedRow)" class="pp__dynasty">{{ dynastyOf(selectedRow) }}</span>
+          <span v-if="periodOf(selectedRow)" class="pp__dynasty">{{ periodOf(selectedRow) }}</span>
         </span>
         <span v-else class="pp__placeholder">{{ placeholder }}</span>
         <span class="pp__caret" aria-hidden="true"></span>
@@ -401,7 +406,7 @@ defineExpose({ open, query, groups, activeIndex })
             >
               <span class="pp__option-name">{{ nameOf(row) }}</span>
               <span v-if="artOf(row) && artOf(row) !== nameOf(row)" class="pp__option-art">{{ artOf(row) }}</span>
-              <span v-if="dynastyOf(row)" class="pp__option-dynasty">{{ dynastyOf(row) }}</span>
+              <span v-if="periodOf(row)" class="pp__option-dynasty">{{ periodOf(row) }}</span>
             </li>
           </template>
           <!-- 清空搜索：原姓氏分组（组头 ＋ 组内顺序），原行为一字不改。 -->
@@ -429,7 +434,7 @@ defineExpose({ open, query, groups, activeIndex })
               >
                 <span class="pp__option-name">{{ nameOf(row) }}</span>
                 <span v-if="artOf(row) && artOf(row) !== nameOf(row)" class="pp__option-art">{{ artOf(row) }}</span>
-                <span v-if="dynastyOf(row)" class="pp__option-dynasty">{{ dynastyOf(row) }}</span>
+                <span v-if="periodOf(row)" class="pp__option-dynasty">{{ periodOf(row) }}</span>
               </div>
             </li>
           </template>

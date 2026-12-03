@@ -21,7 +21,9 @@
  *   P2. **两 op 载荷封闭**：未知键 / **身份类键**（`user_id` / `phone`）⇒ `INVALID_FIELD`
  *       ＋ 恰 3 键拒绝 ＋ 零读（判定早于任何读）。
  *   P3. `listSealCards` 回包**恰 5 键**、`rows` 每元素**恰 16 键**。
- *   P4. `suggestAuthors` 回包**恰 4 键**、候选每元素**恰 7 键**、`matched_field` 封闭五值。
+ *   P4. `suggestAuthors` 回包**恰 4 键**、候选每元素**恰 7 键**、`matched_field` 封闭五值；
+ *       **S4-A**：候选源 ＝ CARD 索引 → 离线降级只读快照 `xiai_person_snapshots`（**不再读本地
+ *       `xiai_persons` 属性行**）⇒ 候选 `person_id` 恒为 CARD 九位编号，换源由 `notLocalPersonId` 腿盯死。
  *   P5. **0 面印章不进 `rows`，也不计 `total`**（印章侧 where 恒带 `face_count >= 1` ⇒ 零面章在数据层即被排除）。
  *   P6. **匿名可调**（`main({action:'public', op})` 无令牌即成功）；**非 public action 仍被拦**
  *       （无令牌 ⇒ 结构化拒绝、不回读面）；全程**零写入**。
@@ -285,6 +287,32 @@ const store = createStore([
     courtesy_names: [],
     art_names: [],
     dynasty: '唐'
+  },
+  /* **S4-A 候选源降级快照**（`suggestAuthors` / `listPersonCards` / `getPersonCard` 的
+     CARD 不可用降级源）：`_id` ＝ CARD 九位 `person_id`、`attrs` ＝ CARD 行全量属性面
+     （落快照时只摘掉 `_id` / `person_id`）。**本地 `xiai_persons` 属性行不再是候选源** ——
+     下面那两行 `p-0001` / `p-0002` 只留作**反证**：若候选仍从本地出，`person_id` 会是
+     `p-0001` 而不是 `900000001`（P4 的 `notLocalPersonId` 腿盯的就是这条）。 */
+  {
+    __collection: 'xiai_person_snapshots',
+    _id: '900000001',
+    person_id: '900000001',
+    attrs: {
+      family_name: '王',
+      given_name: '文',
+      courtesy_name: '',
+      art_name: '',
+      zhaihao: '',
+      dynasty: '清',
+      birth_year: 1700,
+      mature_year: 0,
+      tags: [],
+      cbdb_id: '',
+      biehao_text: '',
+      zhaihao_alts: []
+    },
+    captured_at: '2026-11-30T00:00:00.000Z',
+    source: 'card'
   }
 ])
 ops.setOpsDbProvider(store.provider)
@@ -537,13 +565,21 @@ section('P3', 'listSealCards：回包恰 5 键 / rows 每元素恰 16 键 / tota
 
 /* ===========================================================================
    P4：`suggestAuthors` 回包恰 4 键 ＋ 候选恰 7 键 ＋ `matched_field` 封闭五值
+   **S4-A 新口径**：候选源 ＝ **CARD 索引**（`getIndex({include_biehao:true})`），
+   CARD 不可用 ⇒ **只读快照 `xiai_person_snapshots` 降级**（**不再读本地 `xiai_persons` 的
+   属性行**）。本套件离线（哨兵 `XIAI_NO_REAL_CARD=1`、零注入）⇒ 恒走降级路 ⇒
+   候选的 `person_id` **恒为 CARD 九位编号**（快照行 `_id` / `person_id` 就是 CARD 编号）。
+   ⇒ 断言因此改钉 `900000001` 而非本地 `p-0001`：**换源**这条由 `notLocalPersonId` 腿显式盯死
+   （若有人把候选源改回本地 `xiai_persons`，`person_id` 会变回 `p-0001` ⇒ 本条必红）。
+   回包 / 候选键面、五值封闭、`name` 精确命中 score 100 一个字不放宽。
    =========================================================================== */
-section('P4', 'suggestAuthors：回包恰 4 键 / 候选恰 7 键 / matched_field 五值封闭')
+section('P4', 'suggestAuthors：回包恰 4 键 / 候选恰 7 键 / matched_field 五值封闭（S4-A 候选源＝CARD 索引 → 快照降级，本地 xiai_persons 属性行不进候选面）')
 {
   const reply = await publicCall('suggestAuthors', { name: '王文', limit: 5 })
   const candidates = Array.isArray(reply.candidates) ? reply.candidates : []
   const badFields = candidates.map((c) => c.matched_field).filter((field) => authorMatch.MATCHED_FIELDS.indexOf(field) === -1)
-  check('P4', '`suggestAuthors` 成功回包**恰 4 键**、候选每元素**恰 7 键**、`matched_field` 封闭五值（`name` 精确命中、score 100）', {
+  const top = candidates[0]
+  check('P4', '`suggestAuthors` 成功回包**恰 4 键**、候选每元素**恰 7 键**、`matched_field` 封闭五值（`name` 精确命中、score 100）**且** 候选源已换（S4-A：CARD 索引 → 离线降级只读快照）⇒ `person_id` **恒为 CARD 九位编号 `900000001`**、本地 `xiai_persons` 行 **零命中**', {
     keys: 'candidates,normalized,ok,query',
     ok: true,
     query: '王文',
@@ -551,7 +587,16 @@ section('P4', 'suggestAuthors：回包恰 4 键 / 候选恰 7 键 / matched_fiel
     candidateCount: 1,
     candidateShapes: ['display_name,dynasty,is_current,matched_field,matched_value,person_id,score'],
     badFields: [],
-    top: { person_id: 'p-0001', matched_field: 'name', score: 100, is_current: false }
+    top: {
+      person_id: '900000001',
+      display_name: '王文',
+      dynasty: '清',
+      matched_field: 'name',
+      matched_value: '王文',
+      score: 100,
+      is_current: false
+    },
+    notLocalPersonId: true
   }, {
     keys: shapeOf(reply),
     ok: reply.ok,
@@ -560,12 +605,16 @@ section('P4', 'suggestAuthors：回包恰 4 键 / 候选恰 7 键 / matched_fiel
     candidateCount: candidates.length,
     candidateShapes: candidates.map((row) => shapeOf(row)),
     badFields,
-    top: candidates[0] && {
-      person_id: candidates[0].person_id,
-      matched_field: candidates[0].matched_field,
-      score: candidates[0].score,
-      is_current: candidates[0].is_current
-    }
+    top: top && {
+      person_id: top.person_id,
+      display_name: top.display_name,
+      dynasty: top.dynasty,
+      matched_field: top.matched_field,
+      matched_value: top.matched_value,
+      score: top.score,
+      is_current: top.is_current
+    },
+    notLocalPersonId: candidates.every((row) => row.person_id !== 'p-0001' && row.person_id !== 'p-0002')
   })
 }
 

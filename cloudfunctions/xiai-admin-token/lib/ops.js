@@ -129,7 +129,7 @@ const PERSON_IMPORT_REVIEW_ALLOWED_KEYS = Object.freeze(['batch_id', 'import_id'
    **印人信息補充 / 編輯（本單）**：管理员直写 `xiai_persons` 的**封闭键面** ＋ **值域门**
    ----------------------------------------------------------------------------
    硬口径（逐条）：
-     ① 载荷 **恰一身份键** `person_id` ＋ 14 个可写字段（下两表的并集）；**封闭** ——
+     ① 载荷 **恰一身份键** `person_id` ＋ 15 个可写字段（下两表的并集）；**封闭** ——
         任何不在键面内的键（含固定属性 / 溯源 / 身份类键）⇒ `INVALID_FIELD` ＋ 零写入，
         文案**逐字指名**每一个越界键（不静默丢键）。
      ② 值域门**全部在写之前**：单值字段 trim 后逐字段长度上限；数组字段项数上限 ＋
@@ -144,13 +144,18 @@ const PERSON_IMPORT_REVIEW_ALLOWED_KEYS = Object.freeze(['batch_id', 'import_id'
 const PERSON_EDIT_ID_KEY = 'person_id'
 
 /** 可写**单值**字段 → 长度上限（trim 后逐字段判定）。
- *  **成熟年代（本單）**：加 `mature_year: 20` —— 与 `birth_year` / `death_year` 同一条
+ *  **姓名落点改判（本单）**：去 `name` / `name_cht` / `dynasty`，加**拆分四键**
+ *  `family_name` / `given_name` / `family_name_cht` / `given_name_cht`（各 40 字，与原
+ *  `name` 同尺）—— CARD 真源是这四键，全名 `name` 由姓＋名拼出、**不再可写**；
+ *  `dynasty` 由本单从服务端写面删除（S4-D 只删了客户端，至此**两侧逐字同集**）。
+ *  **成熟年代（上一单）**：`mature_year: 20` —— 与 `birth_year` / `death_year` 同一条
  *  **字符串值域路径**（长度 / 尖括号 / 控制字符；本表**不设**整数型门，口径与既有年份字段逐字一致）。
- *  ⇒ `PERSON_EDIT_ALLOWED_KEYS` 与 `PERSON_EDIT_ROW_KEYS` 由本表派生，**自动 13 → 14**。 */
+ *  ⇒ `PERSON_EDIT_ALLOWED_KEYS` 与 `PERSON_EDIT_ROW_KEYS` 由本表派生，**14 → 15**。 */
 const PERSON_EDIT_STRING_LIMITS = Object.freeze({
-  name: 40,
-  name_cht: 40,
-  dynasty: 20,
+  family_name: 40,
+  given_name: 40,
+  family_name_cht: 40,
+  given_name_cht: 40,
   courtesy_name: 40,
   art_name: 40,
   zhaihao: 40,
@@ -174,14 +179,14 @@ const PERSON_EDIT_ARRAY_ITEM_LIMIT = 40
 /** 允许换行 / 回车的字段（**仅此两个**；其余单值字段一律单行）。 */
 const PERSON_EDIT_MULTILINE_KEYS = Object.freeze(['biehao_text', 'biography'])
 
-/** `updatePerson` 的**封闭键面**（身份键 ＋ 14 个可写字段；`mature_year` 本單 13 → 14）。 */
+/** `updatePerson` 的**封闭键面**（身份键 ＋ 15 个可写字段；本單：姓名四键替 `name` / `name_cht`、`dynasty` 删除）。 */
 const PERSON_EDIT_ALLOWED_KEYS = Object.freeze([
   PERSON_EDIT_ID_KEY,
   ...Object.keys(PERSON_EDIT_STRING_LIMITS),
   ...Object.keys(PERSON_EDIT_ARRAY_LIMITS)
 ])
 
-/** 回包 `row` 的**白名单字段面**（＝14 个可写字段；**零内部 / 溯源 / 身份键**）。 */
+/** 回包 `row` 的**白名单字段面**（＝15 个可写字段；**零内部 / 溯源 / 身份键**）。 */
 const PERSON_EDIT_ROW_KEYS = Object.freeze([
   ...Object.keys(PERSON_EDIT_STRING_LIMITS),
   ...Object.keys(PERSON_EDIT_ARRAY_LIMITS)
@@ -737,7 +742,7 @@ function personEditValueOf(row, key) {
 }
 
 /**
- * **回包 `row` 投影**（**封闭键面**：14 个白名单字段 ＋ `_id` ＋ `updated_at`）。
+ * **回包 `row` 投影**（**封闭键面**：15 个白名单字段 ＋ `_id` ＋ `updated_at`）。
  * 任何内部 / 溯源 / 身份键（`code` / `card_id` / `created_by` / `source` …）**一律不外传**。
  */
 function projectPersonEditRow(row) {
@@ -1525,40 +1530,51 @@ const OPS = Object.freeze({
     })
     const at = new Date(Math.floor(Number(nowSeconds)) * 1000).toISOString()
 
-    /* ⑤-b **可映射字段先寫 CARD（本單硬口徑；顺序硬定）**：**`changed` 里实际变动、且能映射到
-       CARD 的字段**（映射表 `lib/cardPersonWrite.js::XIAI_TO_CARD_FIELDS` 单点：13 个同名直映 ＋
-       `name_cht` 例外**不映射**；空值一律不送）⇒ **先**写 CARD 主库（`cardUpdateFields`，
-       `source='xiai-admin-edit'`），**成功之后**才允许产出本地落盘计划（⑦）；
-       **CARD 失败（网络 / 非 ok / 未配置 / 該人不在 CARD）⇒ 整单拒**（结构化拒绝 ＋
-       **零本地写入**，`plan` 恒不返回）—— **不得本地写完再补 CARD**（那会让详情页读 CARD
-       永远看不到该值，形成「xiai 有、CARD 无」的双主库漂移）。
-       **无可写字段 ⇒ 零 CARD 调用、直接落本地**：`changed` 为空（无实质变化）／只动了
-       `name_cht`（例外不写 CARD）／只动了**被清空**的字段（**空值不写覆盖 ⇒ 清空同步不到 CARD**，
-       该局限写在 `cardPersonWrite.js` 文件头）—— 三种情形都不打 CARD。
-       **本地行无 `card_id` 而确有可写字段 ⇒ `INVALID_ARG` 整单拒**（与上一单 `mature_year`
+    /* ⑤-b **可映射字段先写 CARD（本單硬口径；顺序硬定）**：**`changed` 里实际变动、且能映射到
+       CARD 的字段**（映射表 `lib/cardPersonWrite.js::XIAI_TO_CARD_FIELDS` 单点：15 个可写键
+       **全部同名直映**，含姓名四键 `family_name` / `given_name` / `family_name_cht` /
+       `given_name_cht`）按**值的空 / 非空**分成**两集**、在本处单点拆开：
+       **非空值 ⇒ `fields`**（`cardFieldsFromXiai`）；**空值 ⇒ `clear`**（`cardClearKeysFromXiai`）
+       ⇒ **两者任一非空就打 CARD 恰一次** —— 有 `clear` 走 `cardClearFields(id, clearKeys, fields)`
+       （**一次调用同时携带清空与有值**，上游合并进同一份 `update` ⇒ 单文档原子、不部分成功）；
+       只有 `fields` 则仍走 `cardUpdateFields`（**同样恰一次**）。
+       **成功之后**才允许产出本地落盘计划（⑦）；**CARD 失败（网络 / 非 ok / 未配置 /
+       该人不在 CARD）⇒ 整单拒**（结构化拒绝 ＋ **零本地写入**，`plan` 恒不返回）——
+       **不得本地写完再补 CARD**（那会让详情页读 CARD 永远看不到该值，形成「xiai 有、CARD 无」
+       的双主库漂移）。
+       **零清空且零可写 ⇒ 零 CARD 调用、直接落本地**：`changed` 为空（无实质变化）／变动键全是
+       **表外键**（映射不到 CARD）—— 两种情形都不打 CARD（**保持「无实质变更不打 CARD」**；
+       落本地面自 S4 起亦只推指针 / 元数据键，属性不落本地，见 ⑥-b）。
+       **本地行无 `card_id` 而确有可写或可清空字段 ⇒ `INVALID_ARG` 整单拒**（与上一单 `mature_year`
        那条既有行为**逐字一致**：不猜、不降级成「只写本地」）。 */
     const changedPatch = {}
     changed.forEach((key) => {
       changedPatch[key] = patch[key]
     })
+    /* 两集拆分：非空 ⇒ `fields`；空值 ⇒ `clear`（两个投影单点在 `cardPersonWrite.js`）。 */
     const cardFields = cardPersonWrite.cardFieldsFromXiai(changedPatch)
-    if (Object.keys(cardFields).length > 0) {
-      const cardWrite = await cardPersonWrite.cardUpdateFields(text(row.card_id), cardFields)
-      if (!cardWrite.ok) return cardEditCardDenial(cardWrite)
+    const clearKeys = cardPersonWrite.cardClearKeysFromXiai(changedPatch)
+    /* **恰一次 CARD 调用**：有 `clear` ⇒ `cardClearFields`（同时携带 `fields`，单文档原子）；
+       无 `clear` 而有 `fields` ⇒ `cardUpdateFields`；两集皆空 ⇒ **零 CARD 调用**（哨兵
+       `{ok:true}` 占位，保持「无实质变更不打 CARD」）。失败 ⇒ 整单拒（零本地写、不产 plan）。 */
+    let cardWrite = { ok: true }
+    if (clearKeys.length > 0) {
+      cardWrite = await cardPersonWrite.cardClearFields(text(row.card_id), clearKeys, cardFields)
+    } else if (Object.keys(cardFields).length > 0) {
+      cardWrite = await cardPersonWrite.cardUpdateFields(text(row.card_id), cardFields)
     }
+    if (!cardWrite.ok) return cardEditCardDenial(cardWrite)
 
     /* ⑥-a **无实质变化** ⇒ `ok:true` ＋ `changed:[]` ＋ **无落盘计划**（零写入、不推 `updated_at`）。 */
     if (changed.length === 0) {
       return { ok: true, op: 'updatePerson', row: projectPersonEditRow(row), changed: [], plan: null }
     }
 
-    /* ⑥-b 落盘计划（**唯一写点仍是 `persist()`**）：只写变动字段 ＋ 服务端时钟 `updated_at`；
+    /* ⑥-b 落盘计划（**唯一写点仍是 `persist()`**）：**只推指针 / 元数据键**（`updated_at`；
+       属性键面真源 ＝ CARD（⑤-b 已先写 CARD 成功）⇒ 本地 `xiai_persons` **不再承载属性值**，
+       变动字段一律不落本地（避免本地 / CARD 双主库漂移）；
        `created_at` / `created_by` / `code` / `card_id` / `source` … **一字不动**。 */
-    const writeDoc = {}
-    changed.forEach((key) => {
-      writeDoc[key] = patch[key]
-    })
-    writeDoc.updated_at = at
+    const writeDoc = { updated_at: at }
     const match = text(row && row._id) ? { _id: text(row._id) } : found.match
     const outRow = Object.assign({}, projectPersonEditRow(row), writeDoc)
     return {

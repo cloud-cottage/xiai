@@ -24,6 +24,10 @@ import { seals, corrections, points, imageFaces, sealCards, personCards, persons
 /* **印人命中條（本單）**：檢索算法真源 ＝ `personSearch.js`（`buildPersonIndex` /
    `searchPersons`，與 `/persons` 名錄、印面作者選人控件共用同一份）——**不另立第二套搜索**。 */
 import { buildPersonIndex, searchPersons } from '../services/personSearch.js'
+/* **印人命中條的分期片段（S4-D）**：原「朝代」片段改**派生分期**，判年單點
+   `utils/periodFromYear.js::periodLabel`（`mature_year` 能派 ⇒ 用它，否則 `birth_year`；
+   派生不出 ⇒ 空串 ⇒ 該片段省略 ⇒ 標籤只餘姓名、**不出空括號**）。 */
+import { periodLabel } from '../utils/periodFromYear.js'
 import { DYNASTY_OPTIONS, FACE_CONTENT_OPTIONS, FACE_STYLE_OPTIONS, SEAL_CLASS_OPTIONS } from '../data/seed.js'
 import { isLoggedIn } from '../data/session.js'
 import { saveLocalBinary } from '../utils/file.js'
@@ -116,9 +120,12 @@ function personHitLifeOf(row) {
   return birth || death
 }
 
-/** 朝代（缺值 ⇒ 空串 ⇒ 該片段省略）。 */
-function personHitDynastyOf(row) {
-  return personHitText(row && row.dynasty)
+/** 分期片段（**由 `mature_year`／`birth_year` 派生**；派生不出 ⇒ 空串 ⇒ 該片段省略）。
+ *  S4-D：原「朝代」片段（`row.dynasty`）退場 —— 行上無 `dynasty` 鍵也照常工作，
+ *  且**不出空括號、不顯 `undefined`**。 */
+function personHitPeriodOf(row) {
+  const item = row && typeof row === 'object' ? row : {}
+  return periodLabel(item.mature_year || item.birth_year)
 }
 
 /** 命中行（**全量**；關鍵詞空 / 索引未就緒 ⇒ `[]`）。
@@ -155,7 +162,7 @@ const personHitCount = computed(() => personHitRowsAll.value.length)
 const personHitItems = computed(() =>
   personHitRows.value.slice(0, PERSON_HIT_LIMIT).map((row) => {
     const name = personHitNameOf(row)
-    const parts = [personHitLifeOf(row), personHitDynastyOf(row)].filter(Boolean)
+    const parts = [personHitLifeOf(row), personHitPeriodOf(row)].filter(Boolean)
     return {
       code: personHitCodeOf(row),
       label: parts.length > 0 ? `${name}（${parts.join(' · ')}）` : name

@@ -22,7 +22,8 @@
  *   F  静态接线（**本单更新**）：「生年」`dt` 已退场（0 处）而徽标钩子恰 1 处、
  *      页首源序 `person__sub` → 分期徽标行 `person__periods` → `person__facts`、
  *      `v-if` 门在场、样式类模板 / `<style>` 两处都在（共用 `person__period-badge`）、
- *      `person.dynasty` 视图模型一字未改且朝代钩子退场（0 处）、
+ *      **S4-D：人物 `dynasty` 字段整体退场 ⇒ 视图零 `dynasty` 读取**（剥注释后仅剩
+ *      分期徽标钩子 `data-person-birth-dynasty`，朝代输入框 / 旧朝代钩子 0 处）、
  *      视图内零「生于」字面（文案单点）、`periodFromYear` 全 `src/**` 恰 1 个定义。
  *   G  负对照（**内存变异，不写被测件**）：改表里的一个 `to` / 把徽标钩子改名 ⇒ 对应判据由真翻假。
  *
@@ -174,14 +175,21 @@ check(
     return hexish === 0 && /var\(--c-line\)/.test(block[0]) && /var\(--c-text-muted\)/.test(block[0])
   })()
 )
+/* S4-D：人物 `dynasty` 字段整体退场 ⇒ 断言翻成**正向「零 dynasty」**：
+   剥掉注释（HTML 注释 ＋ JS 块注释）后，视图里 `dynasty` 字面**只剩分期徽标钩子**
+   `data-person-birth-dynasty`（该钩子按 F3 必须恰 1 处、不得误伤），字段读取 / 朝代输入框 /
+   旧朝代钩子逐项 0 处。 */
+const VIEW_CODE = VIEW_SRC.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
 check(
   'F9',
-  '`person.dynasty` 视图模型一字未改（待考仍显待考），且朝代钩子本单退场（0 处）',
-  [true, true],
+  '人物 `dynasty` 零读取（剥注释后 `dynasty` 字面只剩分期钩子；字段读取 / 朝代输入框 / 旧朝代钩子全 0 处）',
+  [1, 1, 0, 0, 0],
   [
-    VIEW_SRC.includes("dynasty: textOf(item.dynasty) || '待考'"),
-    VIEW_SRC.includes("unknownDynasty: textOf(item.dynasty) === ''") &&
-      (VIEW_SRC.match(/data-person-dynasty/g) || []).length === 0
+    (VIEW_CODE.match(/dynasty/gi) || []).length,
+    (VIEW_CODE.match(/data-person-birth-dynasty/g) || []).length,
+    (VIEW_CODE.match(/(?:item|row|person|entry|next|unknown)\s*\.\s*dynasty|dynasty\s*:/gi) || []).length,
+    (VIEW_CODE.match(/data-person-edit-field="dynasty"/g) || []).length,
+    (VIEW_CODE.match(/data-person-dynasty/g) || []).length
   ]
 )
 check('F10', '视图内零「生于」字面（文案单点在工具函数，不在视图拼）', 0, (VIEW_SRC.match(/生于/g) || []).length)

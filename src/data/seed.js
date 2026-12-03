@@ -728,8 +728,8 @@ export function formatPersonCode(serial) {
  *   - `字` / `号` / `别名`：**一律数组**（CBDB 别名本就是数组，**不猜分类**）；
  *   - 生卒：只存**公元整数**；「不详」＝`null`（**不设特值、不设区间字符串**）；
  *   - `cbdb_id` / `card_id`：**本期不接线，只落两个可空字段**（零读取、零形态校验）；
- *   - 预留字段位（本期不接线）：`years_lived` / `birth_era_text` / `death_era_text` /
- *     `dynasty` / `gender`。
+ *   - 预留字段位（本期不接线）：`years_lived` / `birth_era_text` / `death_era_text` / `gender`；
+ *   - **S4-D：`dynasty` 字段退场** —— 本表不再列它，空行形态零朝代键。
  * `display_name` **不在此列**（派生、**不落盘**，见 `db.js::personDisplayName`）。
  */
 export const PERSON_FIELDS = [
@@ -743,7 +743,6 @@ export const PERSON_FIELDS = [
   'years_lived',
   'birth_era_text',
   'death_era_text',
-  'dynasty',
   'gender',
   'cbdb_id',
   'card_id',

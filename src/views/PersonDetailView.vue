@@ -17,7 +17,9 @@
  *   · **缺值整塊不渲染**（不是渲染空佔位）：分期徽標行、「姓」/「名」、CBDB 編號、印人編號
  *     缺值一律整項省略（不顯空 `dd`、不顯「—」）。
  *   · **頁首不再展示朝代**（本單：「朝代」`dt` ＋ 對應的 `dd` 鈎子整項退場，頁首零命中）；
- *     `person.dynasty` / `unknownDynasty` 視圖模型**一行未動**，`person.dynasty` 為空仍取「待考」。
+ *     **S4-D：人物 `dynasty` 字段整體退場** —— 視圖模型的 `dynasty` / `unknownDynasty`、
+ *     預填 `next.dynasty` 與編輯表單「朝代」輸入框（`data-person-edit-field="dynasty"`）
+ *     一併註銷，本頁**零 `dynasty` 讀取、零朝代輸入**。
  *   · `biehao_text` 按行展示（全角 `／` 原樣保留），含 `#待核` 核校標記的行**整行剔除** ——
  *     口徑與名錄頁同源：`services/personSearch.js::biehaoLinesOf`。
  *   · 查不到 `code` ⇒ 可讀空態（「查無此印人」＋ 返回名錄鏈），**不白屏、不重定向**；
@@ -27,7 +29,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { persons, seals } from '../services/index.js'
-import { loadPersonDetail, isBasicInfoOnlyCard, personFamilyNameOf, personGivenNameOf } from '../services/personCards.js'
+import { loadPersonDetail, isBasicInfoOnlyCard, personFamilyNameOf, personGivenNameOf, isPersonSnapshotDegraded, PERSON_SNAPSHOT_NOTICE } from '../services/personCards.js'
 import { biehaoLinesOf } from '../services/personSearch.js'
 /* 管理員入口文案（身份詞**單點**取字 `data/roleLabels.js`；本頁零硬編碼身份詞）。 */
 import { ADMIN_LABEL } from '../data/roleLabels.js'
@@ -35,7 +37,7 @@ import AdminBadge from '../components/AdminBadge.vue'
 /* 彈窗 ESC ＝ 取消（**全倉單點** `utils/useEscToClose.js`；本頁恰 1 扇自建彈窗 ⇒ 1 層）。 */
 import { useEscToClose } from '../utils/useEscToClose.js'
 /* 生年分期（**全倉單點** `utils/periodFromYear.js`：年段表 ＋ `birthPeriodLabel`；
-   本頁只取文案，不自拼年段；`person.dynasty` 一行未動）。 */
+   本頁只取文案，不自拼年段）。 */
 import { birthPeriodLabel } from '../utils/periodFromYear.js'
 /* 成熟年代分期（**同一張表、僅換前缀** `maturePeriodLabel`；與生年各自一行 import，
    兩個前缀函式各取其名、互不混用）。 */
@@ -79,15 +81,21 @@ const wantedCode = computed(() => textOf(route.params && route.params.code))
 /* ------------------------------ 數據面（CARD 主庫） ------------------------------
    `loadPersonDetail` 認兩種編號（`PR…` / CARD 九位號），帶 60 s 緩存、失敗回退本地行；
    本頁只做「取到 ⇒ 上屏、取不到 ⇒ 可讀空態」的形態分流，不自行拼第二套字段面。
-   **本單追加**：編輯成功後要把服務端權威行疊回本行（`editOverlay`），故重讀時**繞過緩存**。 */
+   **本單追加**：編輯成功後要把**本次提交的 patch**疊回本行（`editOverlay`），故重讀時**繞過緩存**。 */
 const detail = ref(null)
 const detailLoading = ref(false)
 let detailToken = 0
 
 /**
- * **本次編輯的行疊加層**（`{code, fields}`）：只放服務端 `updatePerson` 回傳的**白名單字段**。
+ * **本次編輯的行疊加層**（`{code, fields}`）：只放**本次提交、且服務端已接受的 patch 白名單字段**。
  * 用途 —— 讀面主庫若不是本地鏡像（CARD 優先），編輯後的值也要**立刻可見**；
- * 這不是第二套判定：值一律來自服務端權威回包，`isBasicInfoOnlyCard` 判定仍單點、一字未改。
+ * 這不是第二套判定：值一律取自**已校驗的提交面**，`isBasicInfoOnlyCard` 判定仍單點、一字未改。
+ *
+ * ★ **為什麼不用回包 `result.row` 疊**（S4 起的硬事實）：回包 `row` ＝
+ * `projectPersonEditRow(本地 xiai_persons 舊行)` ＋ `updated_at` —— 自 S4 起本地行**不落屬性**
+ * ⇒ 它帶的是**保存前的舊屬性**、且 `*_cht` 常為 `null`；拿它當屬性真源會把剛存的新值**蓋回舊值**
+ * 或把 `*_cht` **置空**。可疊的只有兩種來源：**提交的 patch**（本視圖選它，理由見 `saveEdit`）
+ * 或**重取一次詳情**（`fetchDetail` 強制繞緩存，本就一直在做）。
  * 換編號（`wantedCode` 變化）即清空。
  */
 const editOverlay = ref(null)
@@ -166,11 +174,9 @@ const person = computed(() => {
     name: textOf(item.name) || persons.personName(item) || '',
     life: lifeOf(item),
     nativePlace: textOf(item.native_place),
-    dynasty: textOf(item.dynasty) || '待考',
-    unknownDynasty: textOf(item.dynasty) === '',
     /* 姓 / 名（**取值链单点** `services/personCards.js::personFamilyNameOf` /
        `personGivenNameOf`：繁体面 `*_cht` 优先、缺 ⇒ 空串 ⇒ 模板整項不渲染）。
-       **不从 `name` 硬拆**（复姓 / 单名会拆错）；`person.dynasty` 一行未动。 */
+       **不从 `name` 硬拆**（复姓 / 单名会拆错）。 */
     family: personFamilyNameOf(item),
     given: personGivenNameOf(item),
     cbdbId: textOf(item.cbdb_id),
@@ -198,11 +204,11 @@ const loading = computed(
   () => !person.value && (detailLoading.value || (!detail.value && source.value.pending))
 )
 /* 生年分期徽標（**由 `birth_year` 派生**，判定單點 `utils/periodFromYear.js::birthPeriodLabel`）：
-   缺值 / 表外 ⇒ 空串 ⇒ 模板 `v-if` 整塊不渲染；**不碰 `person.dynasty`**（待考仍顯待考）。 */
+   缺值 / 表外 ⇒ 空串 ⇒ 模板 `v-if` 整塊不渲染。 */
 const birthPeriod = computed(() => birthPeriodLabel(row.value && row.value.birth_year))
 /* 成熟年代徽标（**由 `mature_year` 派生**，判定单点 `utils/periodFromYear.js::maturePeriodLabel`，
    与生年**同一张年段表、仅换前缀「成于」**）：
-   缺值 / 表外 ⇒ 空串 ⇒ 模板 `v-if` 整塊不渲染；**不碰 `person.dynasty`**。 */
+   缺值 / 表外 ⇒ 空串 ⇒ 模板 `v-if` 整塊不渲染。 */
 const maturePeriod = computed(() => maturePeriodLabel(row.value && row.value.mature_year))
 /* 成熟徽标 hover 提示用的**原始年份**（`mature_year` 原样上屏：数字 / 字符串皆 `String()` 直取，
    **不派生、不加前缀、不套年段表** —— 提示文案「成熟年代 <年>」在模板 `:title` 单点拼）。
@@ -214,6 +220,11 @@ const matureYearRaw = computed(() => {
 /* 「僅基礎信息」提示：判定**单点**在 `services/personCards.js::isBasicInfoOnlyCard`
    （名录页同一函数）；本页只喂**原始详情行**（10 键全空 ⇒ 只余姓名 / 朝代）。 */
 const basicInfoOnly = computed(() => (row.value ? isBasicInfoOnlyCard(row.value) : false))
+/* 快照降级提示（**S4-D 契約**）：详情回包 `source === 'snapshot'`（主庫不可用、讀的是快照）
+   ⇒ 一行小字上屏；CARD（`'card'`）/ `'local'` / `'local-fallback'` / 缺 `source` ⇒ `false`
+   ⇒ 模板零渲染、**DOM 零命中**。判据与文案皆单点在 `services/personCards.js`
+   （`isPersonSnapshotDegraded` / `PERSON_SNAPSHOT_NOTICE`），本頁不另造第二份字面。 */
+const snapshotDegraded = computed(() => isPersonSnapshotDegraded(detail.value && detail.value.source))
 const unavailable = computed(() => {
   if (person.value || loading.value) return false
   const got = detail.value
@@ -244,9 +255,13 @@ const emptyBody = computed(() => {
      冒充）—— 暫存行在雲端沒有這行，彈一個必然失敗的按鈕只會把用戶帶進
      「未找到該印人」的死路。
    · **表單四組**；當前值預填；**只送出使用者改動過的欄** ⇒ 服務端「未傳 ＝ 不改」天然成立
-     （讀面沒有的欄，如 `name_cht`，不會被空值誤清）。
-   · **留空 ＝ 清除該欄**（逐欄標注）；數值欄一行一項（服務端去重保序、去空項）。
-   · 保存：`busy` 禁雙擊 ⇒ 成功 ⇒ **就地一行反饋**（`已儲存 N 項變更`）＋ **行刷新**（權威行疊回
+     （讀面沒有的欄不會被空值誤清）。
+   · **姓名 ＝「姓 / 名」兩個輸入（本單）**：非空的那一側寫 **plain ＋ 繁體同值兩鍵**
+     （`family_name` ＋ `family_name_cht` / `given_name` ＋ `given_name_cht`，四鍵真源在 CARD）；
+     **空側一律不送**（＝不動、也不清除）；**兩框皆空 ⇒ 前端攔下、零請求**
+     （就地提示「姓與名不可全空」）。`name` / `name_cht` 已退出可編輯面（**讀面照讀**）。
+   · **留空 ＝ 清除該欄**（逐欄標注；**姓名兩框除外**，見上一條）；數值欄一行一項（服務端去重保序、去空項）。
+   · 保存：`busy` 禁雙擊 ⇒ 成功 ⇒ **就地一行反饋**（`已儲存 N 項變更`）＋ **行刷新**（**提交 patch 疊回**
      ＋ 強制重讀）＋ **關窗** ⇒「僅基礎信息」提示隨字段填上自動消失（判定仍單點
      `isBasicInfoOnlyCard`，本頁**不另寫判定**）；失敗 ⇒ **服務端原文上屏**、窗不關。
    · 彈窗內兩鈕**不帶**管理員虛線樣式（虛線只屬入口）。
@@ -255,7 +270,7 @@ const emptyBody = computed(() => {
 /** 入口渲染門（單點；非管理員 / 遊客 / `tmp-` 暫存編號 ⇒ `false` ⇒ 模板零渲染）。 */
 const canEditPerson = computed(() => persons.canEditPersonInfo(undefined, wantedCode.value))
 
-/** 可編輯字段面（＝服務端封閉鍵面的可寫字段，本單 13 → **14**（＋`mature_year`）；轉發真源 `services/persons.js`）。 */
+/** 可编辑字段面（＝服務端封閉鍵面的可寫字段，**15 鍵**：本單去 `name` / `name_cht`、加姓名四鍵；转发真源 `services/persons.js`）。 */
 const EDIT_FIELDS = persons.PERSON_EDITABLE_FIELDS
 
 const editOpen = ref(false)
@@ -278,9 +293,13 @@ function prefillEditForm() {
     next[key] = ''
   })
   if (item) {
-    next.name = textOf(item.name)
-    next.name_cht = textOf(item.name_cht)
-    next.dynasty = textOf(item.dynasty)
+    /* **姓名两框（本单）**：预填取 **繁体位优先**（`family_name_cht || family_name`、
+       `given_name_cht || given_name` —— 与页首「姓 / 名」同一取值口径）；两个 `*_cht` 键
+       **无独立输入框**，只作基线 / 叠回取值。`name` / `name_cht` 已退场（不再可编辑，读面照读）。 */
+    next.family_name = textOf(item.family_name_cht) || textOf(item.family_name)
+    next.given_name = textOf(item.given_name_cht) || textOf(item.given_name)
+    next.family_name_cht = textOf(item.family_name_cht)
+    next.given_name_cht = textOf(item.given_name_cht)
     next.courtesy_name = textOf(item.courtesy_name) || firstOf(item.courtesy_names)
     next.courtesy_alt_names = valuesOf(item.courtesy_alt_names).join('\n')
     next.art_name = textOf(item.art_name) || firstOf(item.art_names)
@@ -314,12 +333,36 @@ function closeEdit() {
   editError.value = ''
 }
 
-/** 服務端權威行 ⇒ 只取白名單字段（疊回本行用；其餘內部鍵一律不取）。 */
+/**
+ * **白名單鍵面抽取**（提交載荷 / 行同形；`person_id` 等非可編輯鍵一律不入）。
+ * 疊回本行用 —— 輸入是 `saveEdit` 組好的 **patch**（已過前端校驗、已被服務端接受），
+ * **不是回包 `result.row`**（S4 起回包行屬性仍來自本地舊行，見 `editOverlay` 說明）。
+ */
 function pickEditableRow(serverRow) {
   const out = {}
   if (!serverRow || typeof serverRow !== 'object') return out
   EDIT_FIELDS.forEach((key) => {
     if (Object.prototype.hasOwnProperty.call(serverRow, key)) out[key] = serverRow[key]
+  })
+  return out
+}
+
+/**
+ * **提交 patch ⇒ 疊加層字段**（保存後頁面值的唯一屬性真源；`saveEdit` 單點調用）。
+ * ① 過同一把白名單尺（`pickEditableRow`）⇒ `person_id` 等非可編輯鍵不入；
+ * ② **數組欄（`courtesy_alt_names` / `zhaihao_alts`）一律不入** —— 提交面是 textarea 的
+ *    **多行文本字串**，而上屏取值鏈 `valuesOf` **只吃數組**（字串 ⇒ 出空，反而把值弄丟）；
+ *    拆項單點在服務層（`persons.js::updatePersonInfo` 按 `PERSON_MULTI_VALUE_FIELDS` 拆），
+ *    本視圖**不自拆** ⇒ 這兩欄一律取自強制重讀的權威行（CARD 已先寫後讀，值即保存值）。
+ * @param {object} patch `saveEdit` 組好的提交面（只含改動過的鍵）
+ * @returns {object} 可直接疊到重讀行上的白名單字段
+ */
+function overlayFromPatch(patch) {
+  const picked = pickEditableRow(patch)
+  const out = {}
+  Object.keys(picked).forEach((key) => {
+    if (persons.PERSON_MULTI_VALUE_FIELDS.indexOf(key) !== -1) return
+    out[key] = picked[key]
   })
   return out
 }
@@ -350,6 +393,19 @@ async function saveEdit() {
     editError.value = matureError
     return
   }
+  /* **姓名两框（本单）**：① 两框全空 ⇒ **前端拦下、零请求**（服务端判不了「表单这两框
+     是不是都空了」—— 只有前端知道；提示就地可见、`data-person-edit-error` 上屏）。
+     ② 非空侧 ⇒ **plain ＋ cht 两键同值**一起送（CARD 真源是拆分四键，全名不写）；
+     **空侧一律不送** ⇒ 服务端「未传 ＝ 不改」天然成立（＝另一侧不动、也不被空值误清）。
+     ③ 与预填基线同值 ⇒ 不送（未改动）。长度上限**不在前端另立**，沿服务端
+     `PERSON_EDIT_STRING_LIMITS`（四个姓名键各 40 字），超限由服务端值域门拒。 */
+  const nameValue = (key) => String(editForm[key] === undefined || editForm[key] === null ? '' : editForm[key]).trim()
+  const family = nameValue('family_name')
+  const given = nameValue('given_name')
+  if (family === '' && given === '') {
+    editError.value = '姓與名不可全空'
+    return
+  }
   /* **只送改動過的欄**（未改動 ⇒ 鍵不入載荷 ⇒ 服務端「未傳 ＝ 不改」）。
      **數組欄（`courtesy_alt_names` / `zhaihao_alts`）一律送「多行文本字串」**（textarea 原文，
      逐字比對基線也按字串比）——**拆成陣列由服務層單點收口**（`persons.js::updatePersonInfo`
@@ -357,7 +413,18 @@ async function saveEdit() {
      `biehao_text` / `biography` 是多行**文本**欄，不屬數組欄，照舊整串下發。 */
   const fields = { person_id: wantedCode.value }
   const base = editBaseline.value
+  const baseText = (key) => String(base[key] === undefined || base[key] === null ? '' : base[key])
+  if (family !== '' && family !== baseText('family_name')) {
+    fields.family_name = family
+    fields.family_name_cht = family
+  }
+  if (given !== '' && given !== baseText('given_name')) {
+    fields.given_name = given
+    fields.given_name_cht = given
+  }
   EDIT_FIELDS.forEach((key) => {
+    /* 姓名四键由上文成对分支单点组装（`*_cht` 无输入框 ⇒ 绝不走本通用循环）。 */
+    if (persons.PERSON_NAME_EDIT_FIELDS.indexOf(key) !== -1) return
     const value = String(editForm[key])
     if (String(base[key] === undefined || base[key] === null ? '' : base[key]) === value) return
     fields[key] = value
@@ -372,8 +439,17 @@ async function saveEdit() {
     }
     const count = Array.isArray(result.changed) ? result.changed.length : 0
     editFeedback.value = count > 0 ? `已儲存 ${count} 項變更` : '沒有需要保存的變更'
-    /* 行刷新：權威行疊回 ＋ 繞過 60 s 緩存重讀 ⇒「僅基礎信息」提示隨字段填上自動消失。 */
-    editOverlay.value = { code: wantedCode.value, fields: pickEditableRow(result.row) }
+    /* 行刷新：**疊值只認本次提交的 patch** ＋ 繞過 60 s 緩存重讀（`fetchDetail` 內把 patch 疊到
+       重讀行上）⇒「僅基礎信息」提示隨字段填上自動消失（判定仍單點 `isBasicInfoOnlyCard`）。
+       ★ **絕不拿回包 `result.row` 當屬性真源**：自 S4 起本地 `xiai_persons` **不落屬性**，
+       回包 `row` ＝ `projectPersonEditRow(保存前的本地舊行)` ＋ `updated_at` ⇒ 它帶的是**舊值**、
+       `*_cht` 常為 `null`；拿它疊會把剛存的新值**蓋回舊值**、或把 `*_cht` **置空**。
+       **為什麼選 patch、而不是「只重取一次詳情」**：保存後頁面值必須與保存值**逐字一致** ——
+       重取一旦落回本地薄行 / 讀面抖動，新值當場就丟；patch 是**已過前端校驗、已被服務端接受**
+       的那一份 ⇒ 姓名四鍵與其餘已改字段**恒等於保存值**（`*_cht` 與 plain 同值、絕不為 null）；
+       又因 patch **只含改動過的鍵**，未改動的字段照舊取自強制重讀的新行，不會把別人的新值蓋回。
+       重取照舊做（`fetchDetail`）：兩者疊加，讀面真源仍是權威行。 */
+    editOverlay.value = { code: wantedCode.value, fields: overlayFromPatch(fields) }
     await fetchDetail()
     editOpen.value = false
   } finally {
@@ -457,6 +533,16 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
       <!-- 編輯成功反饋（**就地一行**；關窗後仍可見）—— 文案由服務端回包的 `changed` 派生。 -->
       <p v-if="editFeedback" class="notice person__edit-feedback" data-person-edit-feedback>{{ editFeedback }}</p>
 
+      <!-- 快照降級提示（S4-D 契約）：`getPersonCard` 回包 `source === 'snapshot'`（主庫不可用、
+           讀的是快照）⇒ 一行小字；CARD / `local` / `local-fallback` / 缺 `source` ⇒ `v-if` 恆假
+           ⇒ **DOM 零命中**。判据单点 `personCards.isPersonSnapshotDegraded`、
+           文案单点 `personCards.PERSON_SNAPSHOT_NOTICE`（本頁不另造第二份字面）。 -->
+      <p
+        v-if="snapshotDegraded"
+        class="person__notice"
+        data-person-snapshot-notice
+      >{{ PERSON_SNAPSHOT_NOTICE }}</p>
+
       <!-- 「僅基礎信息」提示（固定位置＝頁首之後、屬性區塊之前）：10 個詳情類字段全空 ⇒
            整段渲染；判定單點 `services/personCards.js::isBasicInfoOnlyCard`（名錄頁同源）。 -->
       <section v-if="basicInfoOnly" class="panel person__panel">
@@ -536,22 +622,34 @@ useEscToClose({ isActive: () => editOpen.value, onCancel: closeEdit, isBusy: () 
         <div class="person-edit-box">
           <h3 class="person-edit-box__title">編輯印人信息</h3>
           <p class="person-edit-box__lede">
-            留空 ＝ 清除該欄；**未改動的欄位不會送出**。數值欄（字 / 別字 / 齋號 / 別號）一行一項，系統自動去重、去空。
+            留空 ＝ 清除該欄（**姓名兩框除外**：留空的那一側不送出）；**未改動的欄位不會送出**。數值欄（字 / 別字 / 齋號 / 別號）一行一項，系統自動去重、去空。
           </p>
 
           <fieldset class="person-edit-group" :disabled="editBusy">
             <legend class="person-edit-group__legend">基本信息</legend>
             <div class="field">
-              <label for="pe-name">姓名</label>
-              <input id="pe-name" v-model="editForm.name" type="text" data-person-edit-field="name" />
+              <label for="pe-family-name">姓</label>
+              <input
+                id="pe-family-name"
+                v-model="editForm.family_name"
+                type="text"
+                data-person-edit-field="family_name"
+                autocomplete="off"
+              />
             </div>
             <div class="field">
-              <label for="pe-name-cht">姓名（繁體）</label>
-              <input id="pe-name-cht" v-model="editForm.name_cht" type="text" data-person-edit-field="name_cht" />
-            </div>
-            <div class="field">
-              <label for="pe-dynasty">朝代</label>
-              <input id="pe-dynasty" v-model="editForm.dynasty" type="text" data-person-edit-field="dynasty" />
+              <label for="pe-given-name">名</label>
+              <input
+                id="pe-given-name"
+                v-model="editForm.given_name"
+                type="text"
+                data-person-edit-field="given_name"
+                autocomplete="off"
+              />
+              <p class="field__hint">
+                姓名寫回 CARD 的四個鍵（plain ＋ 繁體同值）；留空的那一側<strong>不送出</strong>
+                （＝不動、也不清除）；兩框皆空不可送出（上限沿服務端各 40 字）。
+              </p>
             </div>
           </fieldset>
 

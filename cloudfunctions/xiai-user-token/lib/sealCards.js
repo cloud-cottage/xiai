@@ -2169,9 +2169,9 @@ async function authorTextFromFaceOf(db, face) {
  * `normalized` ＝ §3.82.1 五步归一形；候选元素**恰 7 键**、`matched_field` 封闭五值。
  *
  * **候选源（本单改口径）**＝ **CARD 索引** `getIndex({include_biehao:true})`（全量索引，
- * 进程内 60s 缓存；现盘 573 行 / 别号面 14 键），**CARD 不可用 ⇒ 本地 `xiai_persons` 降级**
- * （`personMatchSourceOf`）。
- * ∴ 候选的 `person_id` 是 **CARD 主库编号**（九位；本地镜像未回填 `card_id` 的行才回本地编号）。
+ * 进程内 60s 缓存；现盘 573 行 / 别号面 14 键），**CARD 不可用 ⇒ 只读快照 `xiai_person_snapshots`
+ * 降级**（`personMatchSourceOf`；S4-A）。
+ * ∴ 候选的 `person_id` **恒为 CARD 主库编号**（九位 —— 快照行的 `_id` / `person_id` 就是 CARD 编号）。
  * `is_current` 仍按「该印面现存的 `author_person_id`」判 —— 旧形态 `PR…` 会先经本地
  * `card_id` 映射再比较（`cardIdOfLocalPerson`），**不因改源而恒 false**。
  * 四道匹配、分数面（100/90/80/70/50）、回填阈值 80 **一个字不改**（只换数据来源）。
@@ -2215,7 +2215,7 @@ async function suggestAuthors(payload) {
     }
   }
   const normalized = authorMatch.normalizeAuthorName(queryRaw)
-  /* **候选源 ＝ CARD 索引**（CARD 不可用 ⇒ 本地 `xiai_persons` 降级）；四道匹配 / 分数 /
+  /* **候选源 ＝ CARD 索引**（CARD 不可用 ⇒ 只读快照 `xiai_person_snapshots` 降级）；四道匹配 / 分数 /
      阈值一个字不改（`personMatchSourceOf` 只换数据来源，行面归一在它内部完成）。 */
   const source = await personMatchSourceOf(db)
   const candidates = authorMatch.buildCandidates(normalized, source.rows, input.limit, currentPersonId)
@@ -2289,9 +2289,8 @@ async function repairAuthorPersonId(payload, identity, context) {
       ? { ok: true, scanned: 0, eligible: 0, matched: 0, samples: [], next_cursor: '' }
       : { ok: true, scanned: 0, eligible: 0, matched: 0, written: 0, failed: [], next_cursor: '' }
   }
-  /* **匹配面候选源 ＝ CARD 索引**（本单改口径；CARD 不可用 ⇒ 本地 `xiai_persons` 降级）。
-     四道匹配 / 分数面 / 回填阈值 80 一个字不改；命中的 `person_id` 是 **CARD 主库编号**
-     （本地镜像未回填 `card_id` 的行才回本地编号）。 */
+  /* **匹配面候选源 ＝ CARD 索引**（本单改口径；CARD 不可用 ⇒ 只读快照 `xiai_person_snapshots` 降级）。
+     四道匹配 / 分数面 / 回填阈值 80 一个字不改；命中的 `person_id` **恒为 CARD 主库编号**（九位）。 */
   const source = await personMatchSourceOf(db)
   const persons = source.rows
   const targets = []
@@ -2575,22 +2574,25 @@ async function ensureSealLinkOf(db, target, at, prefetched) {
  * -------------------------------------------------------------------------- */
 
 /* ---------------------------------------------------------------------------
- * 人物卡片读面（公开 op `listPersonCards` / `getPersonCard`）：**CARD 优先 ＋ 本地降级**
+ * 人物卡片读面（公开 op `listPersonCards` / `getPersonCard`）：**CARD 优先 ＋ 快照降级**
  * ---------------------------------------------------------------------------
- * 口径：前端读人物（名录 / 详情 / 作者候选）**不再依赖 `xiai_persons` 的属性字段** ——
+ * 口径：前端读人物（名录 / 详情 / 作者候选）**不依赖 `xiai_persons` 的属性字段** ——
  * 字 / 號 / 齋號 / 朝代 / 別號的**主存储是 CARD**（`card-api`，集合 `card_persons`），
- * 本地 `xiai_persons` 只承担镜像 ＋ 工作流（提案 / 导入 / 审核）。两个读 op 的顺序固定：
+ * 本地 `xiai_persons` 只承担**指针 ＋ 工作流**（提案 / 导入 / 审核）；CARD 之外的**降级源**
+ * ＝ 只读快照集合 `xiai_person_snapshots`（`attrs` ＝ CARD 行的全量属性面，S4-A）。两个读 op 的顺序固定：
  *   ① **CARD 可用** ⇒ 直读 CARD（`getIndex` 瘦索引 / `getPerson` 全字段），**逐行收成封闭键面**；
- *   ② **CARD 不可用**（网络 / 超时 / 非 2xx / 未配密钥）⇒ 降级读本地 `xiai_persons` 并
- *      投影成**同一键面**，回包**追加 `source:'local-fallback'`**（显式标记 ⇒ 前端可提示
- *      「主庫暫不可用，以下為本地鏡像」）；
- *   ③ 本地也没有 ⇒ `INVALID_VALUE` ＋「該印人不存在」——**云函数 `REASONS` 冻结表里没有
- *      `NOT_FOUND`**（该字面值属客户端 / `xiai-admin-token` 面）⇒ 按规范口径落
- *      `INVALID_VALUE`，**不新增第 14 个字面值**。
+ *   ② **CARD 不可用**（网络 / 超时 / 非 2xx / 未配密钥）⇒ 降级读 `xiai_person_snapshots` 并
+ *      投影成**同一键面**，回包**追加 `source:'snapshot'`**（显式标记 ⇒ 前端可提示
+ *      「快照 · 主庫暫不可用」）；
+ *   ③ **快照也读不到**（集合不存在 / 空）⇒ **维持现状的空集 / 空属性**：名录回
+ *      `rows: []` ＋ `source:'snapshot'`、单人回 `INVALID_VALUE`「該印人不存在」——
+ *      **不报错、不抛**（集合不存在由 `OPTIONAL_READ_COLLECTIONS` 白名单兜成零行，
+ *      见 `readAllPersonSnapshots`）；**云函数 `REASONS` 冻结表里没有 `NOT_FOUND`**（该字面值属客户端 /
+ *      `xiai-admin-token` 面）⇒ 按规范口径落 `INVALID_VALUE`，**不新增第 14 个字面值**。
  *
  * 两条硬纪律：
- *   · **绝不用空数组冒充成功** —— 降级必带 `source`；CARD 失败但本地也读不到时是
- *     `STORAGE_UNAVAILABLE`（`index.js` 兜底），不是「0 行」；
+ *   · **绝不用空数组冒充成功** —— 降级必带 `source`；**真存储故障**（非「集合不存在」）
+ *     照旧上抛 ⇒ `index.js` 兜底 `STORAGE_UNAVAILABLE`（不是「0 行」）；
  *   · `count` **恒等于** `rows.length`（不采信上游的 `count`：两者分叉就是在撒谎）。
  *
  * 键面（冻结）：
@@ -2599,12 +2601,12 @@ async function ensureSealLinkOf(db, target, at, prefetched) {
  *     每行**基 12 键**、`include_biehao:true` 时**14 键**（＋ `biehao_text` / `zhaihao_alts`）。
  *   · `getPersonCard` 载荷封闭**恰 1 键** `{person_id}`（非空字符串、≤ 32 字）；
  *     回包恰 2 键 `{ok, person}`；降级轮回**恰 3 键**（＋ `source`）。
- *     `person` 面：CARD 可用 ⇒ **上游全字段原样**；降级 ⇒ 本地行按 CARD 可写字段面投影
- *     （`cardApi.cardFieldsOf` 复用同一套映射，**不另写第二套**）＋ `person_id`。
+ *     `person` 面：CARD 可用 ⇒ **上游全字段原样**；降级 ⇒ 快照 `attrs`（＝ CARD 行属性面）
+ *     ＋ `person_id`（**同形**：两条路都是 CARD 行面，不另写第二套映射）。
  * ------------------------------------------------------------------------ */
 
-/** 回包 `source` 字面值：CARD 不可用、本地镜像顶上。 */
-const PERSON_CARD_SOURCE_LOCAL = 'local-fallback'
+/** 回包 `source` 字面值：CARD 不可用、只读快照顶上。 */
+const PERSON_CARD_SOURCE_SNAPSHOT = 'snapshot'
 
 /** `listPersonCards` 载荷封闭键面（**恰 1 键**）。 */
 const LIST_PERSON_CARDS_ALLOWED_KEYS = Object.freeze(['include_biehao'])
@@ -2649,88 +2651,112 @@ function textsOfValue(value) {
 }
 
 /**
- * 本地 `xiai_persons` 行 ⇒ **CARD 索引同形行**（12 键；`includeBiehao` 时 14 键）。
+ * **只读快照行（`xiai_person_snapshots`）⇒ CARD 索引同形行**（12 键；`includeBiehao` 时 14 键）。
  *
- * 取键顺序（**新真源优先、旧数组兼容**，与 `src/data/cloudbase.js::normalizePersonRow`
- * 的兼容口径同向，本处只读不写）：
- *   · `person_id` ⇐ **`card_id`** → 本地 `id` / `_id` / `code`
- *     （本地卡没有 `card_id` 时回本地编号：`getPersonCard` 认两种形态，降级路仍可往返）；
- *   · `name` ⇐ 姓＋名 → `name_full` → `courtesy_name` → `art_name`；
- *   · `courtesy_name` / `art_name` / `zhaihao` / `dynasty` / `cbdb_id` ⇐ 同名单值键，
- *     缺则回落旧数组首项（`courtesy_names[0]` / `art_names[0]`）；
- *   · `birth_year` / `mature_year` ⇐ 同名键（本地镜像有值就**带值**；缺 / 空 ⇒ 由
- *     `cardApi.cardIndexRowOf` 的 `asYear` 归一成 **`0`** —— 与 CARD 主路**同一把尺**，
- *     不做「主路 0 / 降级 `null`」的分叉）；
- *   · `biehao_text` ⇐ 同名键；缺则 `art_names[1..]` ＋ `alias_names` 以换行拼接（旧形态）。
- * @param {object} row 本地印人行
+ * 快照行形态（`scripts/snapshot-persons.mjs` 落的，**只读、本函数零写**）：
+ *   `{_id: <CARD 九位 person_id>, person_id, attrs: {…CARD 行全量属性面…}, captured_at, source:'card'}`
+ * ⇒ `attrs` 里**没有** `person_id`（落快照时已摘掉）⇒ `person_id` 由**行上**取（`person_id` → `_id`）；
+ * 其余键全从 `attrs` 取，末了统一经 `cardApi.cardIndexRowOf` 收成**与 CARD 路逐键同形**的封闭键面
+ * （缺键补 `''` / `[]` / 年份 `0`、多出的键丢弃 ⇒ 降级路与主路**没有第二把尺**）。
+ *
+ * **S4-A 改源**：本函数不再读 `xiai_persons` 的属性键（本地行 S4 后只剩 11 个指针键，
+ * 属性已收回 ⇒ 拿它当属性源只会得到空字）；`xiai_persons` 只在**编号映射**（`PR…` → `card_id`）处还被读。
+ * @param {object} row 快照行（`attrs` 缺 / 非物件 ⇒ 视作空属性面，**不抛**）
  * @param {boolean} includeBiehao 是否带別號两键
  * @returns {object} 12 或 14 键的行（**与 CARD 路逐键同形**）
  */
 function localPersonIndexRowOf(row, includeBiehao) {
   const src = row && typeof row === 'object' ? row : {}
-  const courtesy = textsOfValue(src.courtesy_names)
-  const art = textsOfValue(src.art_names)
-  const alias = textsOfValue(src.alias_names)
-  const family = text(src.family_name)
-  const given = text(src.given_name)
-  const courtesyName = text(src.courtesy_name) || courtesy[0] || ''
-  const artName = text(src.art_name) || art[0] || ''
-  const zhaihao = text(src.zhaihao)
-  const out = {
-    person_id: text(src.card_id) || text(src.id) || text(src._id) || text(src.code),
-    name: `${family}${given}` || text(src.name_full) || text(src.name) || courtesyName || artName,
-    family_name: family,
-    given_name: given,
-    courtesy_name: courtesyName,
-    art_name: artName,
-    zhaihao,
-    birth_year: src.birth_year,
-    mature_year: src.mature_year,
-    dynasty: text(src.dynasty),
-    tags: textsOfValue(src.tags),
-    cbdb_id: text(src.cbdb_id)
-  }
-  if (includeBiehao) {
-    const biehao = text(src.biehao_text) || art.slice(1).concat(alias).join('\n')
-    out.biehao_text = biehao
-    out.zhaihao_alts = textsOfValue(src.zhaihao_alts)
-  }
-  return cardApi.cardIndexRowOf(out, includeBiehao)
+  const attrs = src.attrs && typeof src.attrs === 'object' && !Array.isArray(src.attrs) ? src.attrs : {}
+  return cardApi.cardIndexRowOf(
+    Object.assign({}, attrs, { person_id: text(src.person_id) || text(src._id) }),
+    includeBiehao
+  )
 }
 
-/** 本地全量索引行（`_id` 升序分页读；有界，**只读**）。 */
-async function localPersonIndexRows(db, includeBiehao) {
-  const rows = await readAllPersons(db)
+/**
+ * **读全量快照行**（`_id` 升序分页；**有界** `PERSON_SCAN_CAP`；**只读、零写**）。
+ *
+ * 「快照读不到 ⇒ 维持现状的空集 / 空属性、**不报错不抛**」的落点：
+ *   · **集合不存在** ⇒ `readOrderedWindow` 抛 `DATABASE_COLLECTION_NOT_EXIST` ⇒ 本函数**兜成 `[]`**
+ *     （判据单点 `lib/config.js::isCollectionNotExistError`；该错误在生产里就是「快照还没建」）；
+ *   · **集合为空** ⇒ 自然回 `[]`；
+ *   · **其余真存储故障**（ETIMEDOUT / 权限 / 5xx）**照旧上抛** ⇒ `index.js` 转
+ *     `STORAGE_UNAVAILABLE`（**不把真故障伪装成「0 行」**）。
+ * @param {object} db DB 句柄
+ * @returns {Promise<Array<object>>} 快照行（读不到 ⇒ `[]`）
+ */
+async function readAllPersonSnapshots(db) {
+  const ops = opsOf()
+  try {
+    const rows = []
+    let after = ''
+    while (rows.length < PERSON_SCAN_CAP) {
+      const want = Math.min(PERSON_PAGE_SIZE, PERSON_SCAN_CAP - rows.length)
+      const page = await readOrderedWindow(db, ops.COLLECTIONS.personSnapshots, {
+        match: {},
+        idField: '_id',
+        after,
+        limit: want
+      })
+      if (page.length === 0) break
+      for (const row of page) rows.push(row)
+      const last = text(page[page.length - 1] && page[page.length - 1]._id)
+      if (last === '' || last === after) break
+      after = last
+      if (page.length < want) break
+    }
+    return rows
+  } catch (error) {
+    if (isCollectionNotExistError(error)) return []
+    throw error
+  }
+}
+
+/** 快照全量索引行（**只读**；行面归一在 `localPersonIndexRowOf` 内完成）。 */
+async function snapshotPersonIndexRows(db, includeBiehao) {
+  const rows = await readAllPersonSnapshots(db)
   return rows.map((row) => localPersonIndexRowOf(row, includeBiehao)).filter((row) => row.person_id !== '')
 }
 
-/** 本地行 ⇒ 单人全字段面（降级用）：CARD 可写字段面（`cardApi.cardFieldsOf`）＋ `person_id`。 */
+/** 按 CARD 编号读**单条快照行**（`_id` ＝ 九位 `person_id`；读不到 ⇒ `null`，**不抛**）。 */
+async function readPersonSnapshotOf(db, personId) {
+  const ops = opsOf()
+  const id = text(personId)
+  if (id === '') return null
+  try {
+    const rows = await ops.readRows(ops.COLLECTIONS.personSnapshots, { _id: id }, { limit: 1 })
+    return rows.length > 0 && rows[0] && typeof rows[0] === 'object' ? rows[0] : null
+  } catch (error) {
+    if (isCollectionNotExistError(error)) return null
+    throw error
+  }
+}
+
+/**
+ * **快照行 ⇒ 单人全字段面**（`getPersonCard` 降级用）。
+ *
+ * `attrs` 就是** CARD 行的全量属性面**（落快照时只摘掉 `_id` / `person_id`）⇒ 直接铺开 ＋ 补
+ * `person_id`（由行上取）即得**与 CARD 路同形**的 `person`（CARD 路回「上游全字段原样」，
+ * 降级路回「同一行的快照副本」—— **不另写第二套字段映射**）。
+ * `attrs` 缺 / 非物件 ⇒ 视作空属性面（回只有 `person_id` 的行；**不抛**）。
+ * @param {object} row 快照行
+ * @returns {object} 单人全字段面
+ */
 function localPersonCardOf(row) {
   const src = row && typeof row === 'object' ? row : {}
-  const person = Object.assign({}, cardApi.cardFieldsOf(src))
-  person.person_id = text(src.card_id) || text(src.id) || text(src._id) || text(src.code)
-  /* 属性面之外的可读字段（前端详情页要用）：朝代来源 / 生卒 / 性别 / 简繁副字段。 */
-  const extras = {
-    dynasty_source: text(src.dynasty_source),
-    birth_year: Number(src.birth_year) || null,
-    death_year: Number(src.death_year) || null,
-    years_lived: Number(src.years_lived) || null,
-    gender: text(src.gender),
-    native_place_chs: text(src.native_place_chs),
-    biography_chs: text(src.biography_chs),
-    tags: textsOfValue(src.tags),
-    cbdb_id: text(src.cbdb_id)
-  }
-  Object.keys(extras).forEach((key) => {
-    const value = extras[key]
-    const empty = value === null || value === '' || (Array.isArray(value) && value.length === 0)
-    if (!empty && person[key] === undefined) person[key] = value
-  })
+  const attrs = src.attrs && typeof src.attrs === 'object' && !Array.isArray(src.attrs) ? src.attrs : {}
+  const person = Object.assign({}, attrs)
+  person.person_id = text(src.person_id) || text(src._id)
   return person
 }
 
 /**
- * 按本地编号（`PR…` / `id` / `_id` / `code`）读本地印人行（**只读**，三形态逐次试）。
+ * 按本地编号（`PR…` / `id` / `_id` / `code`）读 `xiai_persons` 行（**只读**，三形态逐次试）。
+ *
+ * **S4-A 口径**：`xiai_persons` 只剩 **11 个指针键**（`card_id` / `code` / 溯源 …）⇒ 本函数
+ * **只用于编号映射**（`PR…` → CARD 九位 `card_id`，见 `cardIdOfLocalPerson` / `getPersonCard`），
+ * **不再**作为属性降级源（属性降级源 ＝ `xiai_person_snapshots`）。
  * @returns {Promise<object|null>}
  */
 async function readLocalPersonOf(db, localId) {
@@ -2787,14 +2813,15 @@ async function listPersonCards(payload) {
   if (index.ok) {
     return { ok: true, generated_at: index.generated_at, count: index.rows.length, rows: index.rows }
   }
-  /* 降级：CARD 不可用 ⇒ 本地镜像（**同一键面**；显式 `source` 标记，绝不冒充 CARD 结果）。 */
-  const rows = await localPersonIndexRows(dbOf(), includeBiehao)
+  /* 降级：CARD 不可用 ⇒ **只读快照** `xiai_person_snapshots`（**同一键面**；显式 `source` 标记，
+     绝不冒充 CARD 结果）。快照读不到（集合不存在 / 空）⇒ `rows: []`、`source` 仍在位 —— **不抛**。 */
+  const rows = await snapshotPersonIndexRows(dbOf(), includeBiehao)
   return {
     ok: true,
     generated_at: new Date().toISOString(),
     count: rows.length,
     rows,
-    [PERSON_CARD_SOURCE_KEY]: PERSON_CARD_SOURCE_LOCAL
+    [PERSON_CARD_SOURCE_KEY]: PERSON_CARD_SOURCE_SNAPSHOT
   }
 }
 
@@ -2831,11 +2858,14 @@ async function getPersonCard(payload) {
   }
   const got = await readCardPersonOf(cardId)
   if (got.ok) return { ok: true, person: got.person }
-  /* CARD 不可用 **或** CARD 侧已无此人 ⇒ 降级本地（先按传入编号、再按映射出的 `card_id` 找行）。 */
-  if (!localRow) localRow = await readLocalPersonOf(db, rawId)
-  if (!localRow) localRow = await readLocalPersonOf(db, cardId)
-  if (localRow) {
-    return { ok: true, person: localPersonCardOf(localRow), [PERSON_CARD_SOURCE_KEY]: PERSON_CARD_SOURCE_LOCAL }
+  /* CARD 不可用 **或** CARD 侧已无此人 ⇒ 降级**只读快照** `xiai_person_snapshots`
+     （先按传入编号、再按映射出的 `card_id` 找快照行）。**快照也读不到**（集合不存在 / 空）
+     ⇒ 维持现状的「該印人不存在」`INVALID_VALUE` —— **不报错、不抛**（集合不存在已在
+     `readPersonSnapshotOf` 兜成 `null`）。 */
+  const snapshot =
+    (await readPersonSnapshotOf(db, rawId)) || (await readPersonSnapshotOf(db, cardId))
+  if (snapshot) {
+    return { ok: true, person: localPersonCardOf(snapshot), [PERSON_CARD_SOURCE_KEY]: PERSON_CARD_SOURCE_SNAPSHOT }
   }
   return deny(REASONS.INVALID_VALUE, `該印人不存在（編號：${rawId}）；本次零讀取。`)
 }
@@ -2858,7 +2888,7 @@ async function readCardPersonOf(cardId) {
 
 /**
  * **匹配面候选源（两个 op 共用）**：CARD 索引（`includeBiehao:true`）优先；CARD 不可用
- * ⇒ 本地 `xiai_persons`。两条路都归一到 `lib/authorMatch.js` 认的行形状
+ * ⇒ **只读快照** `xiai_person_snapshots`。两条路都归一到 `lib/authorMatch.js` 认的行形状
  * （`id` / `family_name` / `given_name` / `courtesy_names` / `art_names` / `alias_names`），
  * ⇒ 四道匹配、分数面、阈值**一个字不改**（本函数只换数据来源）。
  *
@@ -2868,13 +2898,13 @@ async function readCardPersonOf(cardId) {
  *   · `art`(70)      ⇐ `art_name` ＋ `zhaihao` ＋ `zhaihao_alts`（齋號是號的一支）
  *   · `alias`(90)    ⇐ `biehao_text`（一行一个別號）
  * @param {object} db DB 句柄（仅降级路用）
- * @returns {Promise<{rows:Array<object>, source:string}>} `source` ∈ `card` / `local-fallback`
+ * @returns {Promise<{rows:Array<object>, source:string}>} `source` ∈ `card` / `snapshot`
  */
 async function personMatchSourceOf(db) {
   const index = await cardApi.cardGetIndex({ includeBiehao: true })
   if (index.ok) return { rows: index.rows.map((row) => personMatchRowOfIndex(row)), source: 'card' }
-  const local = await localPersonIndexRows(db, true)
-  return { rows: local.map((row) => personMatchRowOfIndex(row)), source: 'local-fallback' }
+  const local = await snapshotPersonIndexRows(db, true)
+  return { rows: local.map((row) => personMatchRowOfIndex(row)), source: PERSON_CARD_SOURCE_SNAPSHOT }
 }
 
 /** CARD 索引同形行 ⇒ `authorMatch` 认的行（四个值数组 ＋ `id` / `dynasty`）。 */
@@ -3587,7 +3617,7 @@ module.exports = {
   PERSON_CARD_ROW_KEYS,
   PERSON_CARD_BIEHAO_KEYS,
   PERSON_CARD_SOURCE_KEY,
-  PERSON_CARD_SOURCE_LOCAL,
+  PERSON_CARD_SOURCE_SNAPSHOT,
   localPersonIndexRowOf,
   localPersonCardOf,
   personMatchSourceOf,

@@ -224,6 +224,13 @@ const COLLECTIONS = Object.freeze({
      / `CLOUD_COLLECTION_KEYS` / `CLOUD_KEY_OF_LOCAL` ⇒ 客户端零读面）、**不开放任何直写入口**。 */
   sealLinks: 'xiai_seal_links',
   personRelations: 'xiai_person_relations',
+  /* **S4-A（人物读面降级源）**：`xiai_person_snapshots` —— CARD `card_persons` 的**只读属性快照**
+     （`_id` ＝ CARD 九位 `person_id`、`person_id` 同值；`attrs` ＝ CARD 行去掉 `_id` / `person_id`
+     的**全量属性面**；`captured_at` ＋ `source:'card'`）。**本函数零写入口**（写入由
+     `scripts/snapshot-persons.mjs` 一次性完成）；**不进**客户端云读面（不入 `CLOUD_COLLECTIONS`
+     / `CLOUD_COLLECTION_KEYS` / `CLOUD_KEY_OF_LOCAL` ⇒ 客户端零读面）；CARD 不可用时
+     `listPersonCards` / `getPersonCard` / `suggestAuthors` 的降级源（回包 `source:'snapshot'`）。 */
+  personSnapshots: 'xiai_person_snapshots',
   /* **印譜（book）集合（裁定件 `docs/book-catalog-ruling-2026-11-14.md` §1.1｜本單）**：
      `xiai_books` —— 管理员建书的正式落点（`id` ＝ 五位纯数字 `book_id`、服务端发号）。
      **只在此登记**（集合名仍只活在本文件；实现点 `lib/books.js` 零集合名字面），
@@ -483,7 +490,14 @@ const OPTIONAL_READ_COLLECTIONS = Object.freeze([
    **非「集合不存在」类错误（ETIMEDOUT / 权限 / 5xx）照旧上抛**（判定单点
    `lib/config.js::isCollectionNotExistError`，与其余白名单成员完全同尺）；
    **写面不在此降级**（`createSealPhoto` 的 `plan` 与 `deleteRow` 走 `persist` / 写点，不走本降级路）。 */
-  COLLECTIONS.sealPhotos
+  COLLECTIONS.sealPhotos,
+  /* **人物读面降级快照（S4-A）**：`xiai_person_snapshots` 是**只读快照**（CARD 不可用时
+     `listPersonCards` / `getPersonCard` / `suggestAuthors` 的降级源）。它**不是权威写面、
+     不是防重门 / 引用校验面** ⇒ 「集合不存在 ≡ 零行 / 空属性」**不改变任何判定结果**，
+     正是派单口径「快照读不到 ⇒ 维持现状的空集/空属性、不报错不抛」的落点；
+     **非「集合不存在」类错误（ETIMEDOUT / 权限 / 5xx）照旧上抛**（判定单点
+     `lib/config.js::isCollectionNotExistError`，与其余白名单成员完全同尺）。 */
+  COLLECTIONS.personSnapshots
 ])
 
 /**

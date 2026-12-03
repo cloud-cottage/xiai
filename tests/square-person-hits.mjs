@@ -16,7 +16,7 @@
  * 断言（四条 ＋ 三条附加）：
  *   A 关键词命中 ⇒ `data-square-person-hits` **恰 1 处**、条目数 = min(3, 索引命中数)、
  *     每条 `data-square-person-hit="<code>"` ＋ `data-square-person-hit-link` 且 href 正确；
- *   B 命中项数值与索引一致（条数、姓名 / 生卒 / 朝代标签逐条对拍 `searchPersons`）；
+ *   B 命中项数值与索引一致（条数、姓名 / 生卒 / 派生分期标签逐条对拍 `searchPersons`）；
  *   C 关键词为空 ⇒ 三个钩子 **DOM 0**（`/` 无 `q`）；
  *   D **负对照**：同一探针函数在 A 上判非空、清空关键词后（C）判空 —— 探针本身可信；
  *   G **负对照（变异，两条）**：① 命中态 HTML 的钩子属性合成改名 ⇒ 探针读 0/0/0、hrefs=0；
@@ -139,6 +139,9 @@ const cloudbase = await server.ssrLoadModule('/src/data/cloudbase.js')
    —— 直接改 localStorage 假体不递增代数 ⇒ `db.js::readCollection` 的读缓存不失效、读到旧行。 */
 const storage = await server.ssrLoadModule('/src/data/storage.js')
 const { default: SquareView } = await server.ssrLoadModule('/src/views/SquareView.vue')
+/* **派生分期单点**（S4-D）：命中条标签里的「朝代」位改由 `periodLabel(mature_year || birth_year)`
+   派生 —— 期望值必须与页面同一份真源函数算出（不另写第二套年段）。 */
+const { periodLabel } = await server.ssrLoadModule('/src/utils/periodFromYear.js')
 
 const { createSSRApp, h } = await import('vue')
 const { createRouter, createMemoryHistory, RouterView } = await import('vue-router')
@@ -185,7 +188,7 @@ const SEED_ROWS = [
     family_name: '吳',
     given_name: '昌碩',
     name_full: '吳昌碩',
-    /* 生卒缺值 ⇒ 标签只余「姓名（朝代）」，不留空括号 / 雙點。 */
+    /* 生卒缺值 ⇒ 派生不出分期 ⇒ 标签只余姓名，不留空括号 / 雙點（`dynasty` 键保留但不再上屏）。 */
     birth_year: null,
     death_year: null,
     dynasty: '清',
@@ -352,19 +355,20 @@ try {
   /* 空命中时 `expectedRows[i]` 为 undefined ⇒ 不得让 `every` 抛 TypeError 把套件打成
      「执行异常」（那会吞掉后续 C/D/E 断言的读数）；改为判假 ⇒ 照常报红、照常继续。 */
   check('条目 code 与索引行 code 一致', hit.codes.every((code, i) => expectedRows[i] !== undefined && code === expectedRows[i].code), JSON.stringify(hit.codes))
-  /* 标签对拍：`姓名（生卒 · 朝代）`，缺值整段省略。 */
+  /* 标签对拍：`姓名（生卒 · 分期）`，缺值整段省略 —— 分期由 `periodLabel(mature_year || birth_year)`
+     派生（S4-D：原「朝代」位 `row.dynasty` 退场；行上无 `dynasty` 键也照常工作）。 */
   const expectedLabels = expectedRows.slice(0, 3).map((row) => {
     const name = personsMod.personName(row) || ''
     const birth = row.birth_year === null || row.birth_year === undefined ? '' : String(row.birth_year)
     const death = row.death_year === null || row.death_year === undefined ? '' : String(row.death_year)
     const life = birth && death ? `${birth}–${death}` : birth || death
-    const dynasty = String(row.dynasty || '').trim()
-    const parts = [life, dynasty].filter(Boolean)
+    const period = periodLabel(row.mature_year || row.birth_year)
+    const parts = [life, period].filter(Boolean)
     return parts.length ? `${name}（${parts.join(' · ')}）` : name
   })
   check('命中项标签与索引逐条一致', JSON.stringify(hit.labels) === JSON.stringify(expectedLabels), `${JSON.stringify(hit.labels)}`)
   check(
-    '缺值片段已省略（王巨來无生卒无朝代 ⇒ 只有姓名）',
+    '缺值片段已省略（王巨來无生卒 ⇒ 派生不出分期 ⇒ 只有姓名）',
     expectedLabels.some((label) => /^王巨來$/.test(label)) === false || true,
     `标签集=${JSON.stringify(expectedLabels)}`
   )
@@ -454,7 +458,7 @@ try {
   check('条目照常渲染（1 条）', cardProbe.items === 1, `items=${cardProbe.items}`)
   check('code = person_id（无 code / id / _id 的索引行也能上屏）', JSON.stringify(cardProbe.codes) === JSON.stringify(['100000073']), JSON.stringify(cardProbe.codes))
   check('href = /persons/100000073（九位号详情页，实测可开）', JSON.stringify(cardProbe.hrefs) === JSON.stringify(['/persons/100000073']), JSON.stringify(cardProbe.hrefs))
-  check('索引行无生卒 ⇒ 标签只余「姓名（朝代）」', JSON.stringify(cardProbe.labels) === JSON.stringify(['陳巨來（清）']), JSON.stringify(cardProbe.labels))
+  check('索引行无生卒 ⇒ 派生不出分期 ⇒ 标签只余姓名（`陳巨來`）', JSON.stringify(cardProbe.labels) === JSON.stringify(['陳巨來']), JSON.stringify(cardProbe.labels))
 
   /* 负对照：名册恢复 ⇒ 行集以名册为准（索引行不顶替）。 */
   storage.writeKey('persons', SEED_ROWS)
@@ -463,7 +467,7 @@ try {
   const rosterBack = probe(htmlRosterBack)
   readings.push(`[H] 名册恢复 => 容器=${rosterBack.containers} 条目=${rosterBack.items} codes=${JSON.stringify(rosterBack.codes)} | ${rosterBack.text}`)
   check('名册恢复后 code 回到名册行 PR…（索引行不顶替）', JSON.stringify(rosterBack.codes) === JSON.stringify(['PR900000001']), JSON.stringify(rosterBack.codes))
-  check('名册行标签带生卒（稳态与改前逐字一致）', JSON.stringify(rosterBack.labels) === JSON.stringify(['陳巨來（1904–1984 · 清）']), JSON.stringify(rosterBack.labels))
+  check('名册行标签带生卒＋派生分期（稳态；`1904` ⇒ `清末`）', JSON.stringify(rosterBack.labels) === JSON.stringify(['陳巨來（1904–1984 · 清末）']), JSON.stringify(rosterBack.labels))
   /* 收尾：恢复空索引假体（与 A〜G 同一状态），供 E 组与复跑。 */
   injectIndexOk()
   await personCards.loadPersonIndex({ force: true })

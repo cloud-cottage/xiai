@@ -3,7 +3,7 @@
  * ============================================================================
  * 【为什么有这一层】印章详情页的作者区只显示名字（或「佚名」），校对者无从下手。本层把
  *   **后端已冻结的匹配契约**包成一个前端可直接消费的函数：给印面（`face_id`）或给姓名
- *   （`name`），回一批候选（人 / 朝代 / 命中字段 / 分数），由视图渲染成「校驗作者」弹窗。
+ *   （`name`），回一批候选（人 / 命中字段 / 分数），由视图渲染成「校驗作者」弹窗。
  *   **本层只读、零写入** —— 选中后的提交一律走**既有勘误通道**（`corrections.submitCorrection`），
  *   本文件不碰任何库写口。
  *
@@ -11,8 +11,9 @@
  *   调用面（与 `listSealCards` 同一公开只读通道）：
  *     `callCloudFunction('xiai-user-token', { action:'public', op:'suggestAuthors', payload })`
  *   载荷：`{ face_id?, name?, limit? }`（`limit` 1〜10、缺省 5；`face_id` / `name` 至少给一个）
- *   回包：`{ ok, query, normalized, candidates:[…] }`，候选元素**恰 7 键**：
- *     `person_id, display_name, dynasty, matched_field, matched_value, score, is_current`
+ *   回包：`{ ok, query, normalized, candidates:[…] }`，候选元素**恰 6 键**：
+ *     `person_id, display_name, matched_field, matched_value, score, is_current`
+ *   （S4-D：`dynasty` 退场 —— 人物朝代字段整体下线，本层不再收、不上屏。）
  *   `matched_field ∈ {'name','alias','courtesy','art','contains'}`（**封闭五值**，越界不猜义）。
  *
  * 【失败即如实（不得伪造候选）】未配置云端 / 传输层失败 / 服务端结构化拒绝 / 回包形状不可辨识
@@ -61,11 +62,10 @@ export const MATCHED_FIELD_LABELS = Object.freeze({
   contains: '包含匹配'
 })
 
-/** 候选元素的**恰 7 键**（顺序即契约顺序；取证可逐字比对）。 */
+/** 候选元素的**恰 6 键**（顺序即契约顺序；取证可逐字比对）。 */
 export const AUTHOR_CANDIDATE_KEYS = Object.freeze([
   'person_id',
   'display_name',
-  'dynasty',
   'matched_field',
   'matched_value',
   'score',
@@ -111,7 +111,7 @@ export function suggestAuthorRequestOf(input = {}) {
 }
 
 /**
- * 把一个候选**收窄成恰 7 键**（型别归一；不新增、不改名、不补编造值）。
+ * 把一个候选**收窄成恰 6 键**（型别归一；不新增、不改名、不补编造值）。
  * @returns {object|null} 收不下（非物件 / 无 `person_id`）⇒ `null`
  *   （无 `person_id` 的候选**不可提交**（勘误 `author` 值＝引用）⇒ 不上屏，避免点了才报错）
  */
@@ -124,7 +124,6 @@ export function normalizeAuthorCandidate(raw) {
   return {
     person_id: personId,
     display_name: textOf(raw.display_name).trim(),
-    dynasty: textOf(raw.dynasty).trim(),
     matched_field: textOf(raw.matched_field).trim(),
     matched_value: textOf(raw.matched_value),
     /* 分数：**只认有限数字**，取不到 ⇒ `null`（视图显示「—」；不把 0 当「没有分数」编造）。 */
@@ -159,7 +158,7 @@ export function authorSuggestReadoutsOf(result) {
  *   ② **未配置云端**（`cloudBaseConfigured() === false`）⇒ `STORAGE_UNAVAILABLE` ＋ 零请求
  *      （**不做本地候选兜底** —— 本机没有印人匹配索引，凑数即伪造）；
  *   ③ 已配置 ⇒ 调公开只读 op `suggestAuthors`：
- *        · 回包可辨识 ⇒ 收窄成恰 7 键的候选（保序、原样透传分数 / 命中值）；
+ *        · 回包可辨识 ⇒ 收窄成恰 6 键的候选（保序、原样透传分数 / 命中值）；
  *        · 服务端结构化拒绝 ⇒ **原样透传** `reason` / `message`；
  *        · 传输层失败 / 形状不可辨识 ⇒ `{ok:false, reason, message}`（**不以空数组冒充无候选**）。
  *

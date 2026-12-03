@@ -7,19 +7,21 @@
  * `lib/cardPersonWrite.js`）。**不 require 任何 SDK、不发任何请求**。
  *
  * 判据（id 前缀 ＝ 分段）：
- *   S  **静态键面**：提案封闭键面 **18 → 19**、管理员编辑封闭键面 **13 → 14**（允许键 14 → 15）、
- *      `CARD_WRITABLE_FIELDS`（15 → 16，紧貼 `birth_year`）与 `cardFieldsOf` 投影**都含** `mature_year`；
- *      `personCardInputOf` 属性面含它；admin 侧 CARD 客户端**零集合句柄 / 零域名字面 / 零日志**；
- *      **字段映射表 `XIAI_TO_CARD_FIELDS` 覆盖 xiai 全部 14 个可写键**（13 直映 ＋ `name_cht` 例外）
- *      且 13 个直映目标**全在**上游 `CARD_WRITABLE_FIELDS` 内（`S12` / `S13`）。
+ *   S  **静态键面**：提案封闭键面 **18 → 19**、管理员编辑封闭键面 **15 可写字段**（允许键 16）、
+ *      `CARD_WRITABLE_FIELDS`（16 → 18，紧貼 `birth_year`，本单补镜像两键 `*_cht`）与 `cardFieldsOf`
+ *      投影**都含** `mature_year`；`personCardInputOf` 属性面含它；admin 侧 CARD 客户端
+ *      **零集合句柄 / 零域名字面 / 零日志**；**字段映射表 `XIAI_TO_CARD_FIELDS` 覆盖 xiai
+ *      全部 15 个可写键**（**零例外**：姓名四键入、`name` / `name_cht` / `dynasty` 出）
+ *      且 15 个直映目标**全在**镜像 `CARD_WRITABLE_FIELDS` 内（`S12` / `S13`）。
  *   A  **管理员编辑先 CARD 后本地**：CARD 请求在本地写**之前**（时间线首项 ＝ `card`）、
  *      `source='xiai-admin-edit'`、CARD 成功后本地 `persist` 落 `mature_year`。
  *   B  **CARD 失败 ⇒ 整单拒、零本地写**：上游 `ok:false` / 网络抛错 / 密钥缺失（`CONFIG_MISSING`）
  *      / 本地行无 `card_id`（`INVALID_ARG`）四支**全部**结构化拒绝 ＋ `plan` 缺席 ＋ 本地写计数 0；
  *      **不回退成「只写本地」**。
  *   C  **全字段推广（本单）**：载荷改 **3 个可映射属性**（含 `mature_year`）⇒ CARD 写面恰收
- *      **3 键** ＋ 本地 plan 恰落 **3 键**（先 CARD 后本地）；`name_cht` **不进 CARD 载荷**（例外）
- *      却照落本地；只动 `name_cht` ／ 只清空 ／ 无实质变化 ⇒ **零 CARD 调用**；
+ *      **3 键** ＋ 本地 plan 恰落 **1 键 `updated_at`**（先 CARD 后本地、属性不落本地）；
+ *      **退场键 `name` / `name_cht` ⇒ `INVALID_FIELD` 整单拒**（原「`name_cht` 例外」分支作废）；
+ *      只清空 ⇒ CARD 收 `clear` 1 次调用；无实质变化 ⇒ **零 CARD 调用**；
  *      无 `card_id` ＋ 可映射字段 ⇒ `INVALID_ARG` 整单拒（与 `mature_year` 既有行为一致）。
  *   D  **提案通道值域**：整数（数 / 串）⇒ 归一成整数落提案行；小数 / 非数 / 布尔 ⇒
  *      `INVALID_VALUE` ＋ 零写入；空串 / 缺键 ⇒ `null`。
@@ -240,7 +242,7 @@ const adminUpdate = (payload) => adminOps.OPS.updatePerson(payload, ADMIN_IDENTI
 /* ===========================================================================
    S. 静态：三个封闭键面 ＋ CARD 投影面都含 `mature_year`
    =========================================================================== */
-console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / 管理员 15 / CARD 16 ＋ 投影面 ＋ 字段映射表' }))
+console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / 管理员 16 / CARD 18 ＋ 投影面 ＋ 字段映射表' }))
 {
   const PROPOSAL_EXPECTED = [
     'batch_id', 'target_person_id', 'family_name', 'given_name', 'courtesy_names', 'art_names',
@@ -251,16 +253,16 @@ console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / �
     { size: 19, same: true }, { size: userOps.PERSON_PROPOSAL_ALLOWED_KEYS.length, same: canon([...userOps.PERSON_PROPOSAL_ALLOWED_KEYS].sort()) === canon(PROPOSAL_EXPECTED.slice().sort()) })
   check('S2', '管理员单值表 `PERSON_EDIT_STRING_LIMITS.mature_year` ＝ 20',
     20, adminOps.PERSON_EDIT_STRING_LIMITS.mature_year)
-  check('S3', '管理员封闭键面 **13 → 14**（可写字段）：允许键 15 ＝ 身份键 1 ＋ 14；回包白名单 14',
-    { allowed: 15, row: 14, inAllowed: true, inRow: true },
+  check('S3', '管理员封闭键面 **15 可写字段**：允许键 16 ＝ 身份键 1 ＋ 15；回包白名单 15（姓名四键入、`name` / `name_cht` / `dynasty` 出）',
+    { allowed: 16, row: 15, inAllowed: true, inRow: true },
     {
       allowed: adminOps.PERSON_EDIT_ALLOWED_KEYS.length,
       row: adminOps.PERSON_EDIT_ROW_KEYS.length,
       inAllowed: adminOps.PERSON_EDIT_ALLOWED_KEYS.indexOf('mature_year') !== -1,
       inRow: adminOps.PERSON_EDIT_ROW_KEYS.indexOf('mature_year') !== -1
     })
-  check('S4', 'CARD 可写字段 `CARD_WRITABLE_FIELDS` **15 → 16** 且 `mature_year` **紧貼 `birth_year` 之后**',
-    { size: 16, adjacent: true },
+  check('S4', 'CARD 可写字段 `CARD_WRITABLE_FIELDS` **16 → 18**（本单补镜像两键 `family_name_cht` / `given_name_cht`）且 `mature_year` **紧貼 `birth_year` 之后**',
+    { size: 18, adjacent: true },
     {
       size: cardApi.CARD_WRITABLE_FIELDS.length,
       adjacent: cardApi.CARD_WRITABLE_FIELDS.indexOf('mature_year') === cardApi.CARD_WRITABLE_FIELDS.indexOf('birth_year') + 1
@@ -302,7 +304,7 @@ console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / �
     { cardLine: true, order: true, guard: true },
     (() => {
       const cardLine = lineOf(adminSrc, 'cardPersonWrite.cardUpdateFields(')
-      const localLine = lineOf(adminSrc, 'writeDoc.updated_at = at')
+      const localLine = lineOf(adminSrc, 'const writeDoc = { updated_at: at }')
       return {
         cardLine: cardLine > 0,
         order: cardLine > 0 && localLine > 0 && cardLine < localLine,
@@ -319,31 +321,36 @@ console.log(JSON.stringify({ section: 'S', title: '静态键面：提案 19 / �
   check('S11', '本套件哨兵在位：`XIAI_NO_REAL_CARD=1` ＋ `NODE_ENV=test` 由套件驱动器叠加', '1', process.env.XIAI_NO_REAL_CARD)
   /* --- 字段映射表（本单）：单点、全覆盖、目标键全在上游写面内 --- */
   const MAP_KEYS = Object.keys(cardPersonWrite.XIAI_TO_CARD_FIELDS)
-  check('S12', '字段映射表 `XIAI_TO_CARD_FIELDS` **覆盖全部 14 个管理员可写键**（零遗漏）且恰 14 键、`name_cht` 登记为例外 `null`',
-    { size: 14, missing: [], nameCht: null },
+  check('S12', '字段映射表 `XIAI_TO_CARD_FIELDS` **覆盖全部 15 个管理员可写键**（零遗漏）且恰 15 键、`name_cht` **已不在表内**（例外分支作废 ⇒ 15 键零例外同名直映）',
+    { size: 15, missing: [], nameChtAbsent: true },
     {
       size: MAP_KEYS.length,
       missing: adminOps.PERSON_EDIT_ROW_KEYS.filter((key) => MAP_KEYS.indexOf(key) === -1),
-      nameCht: cardPersonWrite.XIAI_TO_CARD_FIELDS.name_cht
+      nameChtAbsent: cardPersonWrite.XIAI_TO_CARD_FIELDS.name_cht === undefined
     })
-  check('S13', 'CARD 写面 `CARD_WRITE_FACE`（由映射表派生、恰 13 键）**全在**上游 `CARD_WRITABLE_FIELDS` 内，且**不含** `name_cht`',
-    { size: 13, subset: true, noNameCht: true },
+  check('S13', 'CARD 写面 `CARD_WRITE_FACE`（由映射表派生、恰 15 键）**全在**镜像 `CARD_WRITABLE_FIELDS` 内（本单已补 `family_name_cht` / `given_name_cht` 两镜像键），且**不含** `name_cht`',
+    { size: 15, subset: true, noNameCht: true, chtKeys: true },
     (() => {
       const face = cardPersonWrite.CARD_WRITE_FACE
       return {
         size: face.length,
         subset: face.every((key) => cardApi.CARD_WRITABLE_FIELDS.indexOf(key) !== -1),
-        noNameCht: face.indexOf('name_cht') === -1
+        noNameCht: face.indexOf('name_cht') === -1,
+        chtKeys:
+          cardApi.CARD_WRITABLE_FIELDS.indexOf('family_name_cht') !== -1 &&
+          cardApi.CARD_WRITABLE_FIELDS.indexOf('given_name_cht') !== -1
       }
     })())
-  check('S14', '`cardFieldsFromXiai` 单点：`name_cht`（例外）＋ 空串 / `null` / 空数组一律不进 CARD 面，其余同名直映原样过',
-    ['mature_year', 'name'],
+  check('S14', '`cardFieldsFromXiai` 单点：**表外键**（`name` / `name_cht` / `dynasty` 已出面）＋ 空串 / `null` / 空数组一律不进 CARD 写面（空值改走 `clear`），其余同名直映原样过',
+    ['family_name', 'mature_year'],
     Object.keys(
       cardPersonWrite.cardFieldsFromXiai({
         name: '改',
         name_cht: '改',
         mature_year: '1850',
-        dynasty: '',
+        dynasty: '宋',
+        family_name: '郭',
+        courtesy_name: '',
         biography: null,
         zhaihao_alts: []
       })
@@ -373,14 +380,19 @@ check('A4', 'CARD 之前**零本地写**（写计数 0 ⇒ 「先 CARD」不是�
 {
   const persisted = await adminOps.persist(A1.plan)
   const row = adminRows('xiai_persons').find((item) => item.id === 'PR000000001')
-  check('A4b', '`persist` 回 1 条更新读数 ＋ 本地行落 `mature_year` ＝ `1850`（读数键是 `updated`，与 `persist()` 回包形态逐字同形；`count` 是假 DB **写账**的键，两者不可混）',
-    { readouts: [{ collection: 'xiai_persons', action: 'update', updated: 1 }], stored: '1850', updated: true },
-    { readouts: persisted, stored: row && row.mature_year, updated: !!(row && row.updated_at) })
+  check('A4b', '`persist` 回 1 条更新读数 ＋ 本地 plan **只含元数据键 `updated_at`**（属性不落本地 ⇒ 本地行 `mature_year` 仍缺席）（读数键是 `updated`，与 `persist()` 回包形态逐字同形；`count` 是假 DB **写账**的键，两者不可混）',
+    { readouts: [{ collection: 'xiai_persons', action: 'update', updated: 1 }], planDocKeys: ['updated_at'], stored: undefined, updated: true },
+    {
+      readouts: persisted,
+      planDocKeys: Object.keys((A1.plan && A1.plan.writes && A1.plan.writes[0] && A1.plan.writes[0].doc) || {}).sort(),
+      stored: row && row.mature_year,
+      updated: !!(row && row.updated_at)
+    })
   check('A4c', '时间线恰 `card` → `local`（CARD 先、本地后，全程仅这两次动作）',
     ['card', 'local'], TIMELINE.map((e) => e.kind))
 }
-check('A5', '成功回包带 `row.mature_year` ＋ `plan`（`plan` 只由 `index.js` 消费、此处直取读数）',
-  { mature: '1850', hasPlan: true }, { mature: A1.row && A1.row.mature_year, hasPlan: !!A1.plan })
+check('A5', '成功回包 `row` **只带指针 / 元数据**（属性真源 CARD ⇒ `row.mature_year` 恒 `null`）＋ `plan`（`plan` 只由 `index.js` 消费、此处直取读数）',
+  { mature: null, hasPlan: true }, { mature: A1.row && A1.row.mature_year, hasPlan: !!A1.plan })
 check('A6', '回包拒绝形状恒恰 3 键（复用冻结 reason 表，**零新增 reason**）',
   { reasons: 5, hasStorage: true },
   { reasons: Object.keys(adminConfig.REASONS).length, hasStorage: adminConfig.REASONS.STORAGE_UNAVAILABLE === 'STORAGE_UNAVAILABLE' })
@@ -449,15 +461,15 @@ check('B5', '四支失败合计：**零本地写**（写计数 0）且**无一�
   })
 
 /* ===========================================================================
-   C. 全字段推广（本单）：`changed` 里可映射的字段一律**先 CARD、后本地**（`name_cht` 例外）
+   C. 全字段推广（本单）：`changed` 里可映射的字段一律**先 CARD、后本地**（**零例外**）
    =========================================================================== */
-console.log(JSON.stringify({ section: 'C', title: '可映射字段先 CARD 后本地：3 键写面 ＋ name_cht 例外 ＋ 清空局限' }))
+console.log(JSON.stringify({ section: 'C', title: '可映射字段先 CARD 后本地：3 键写面 ＋ 退场键整单拒 ＋ clear 通道' }))
 
-/* --- C1–C7：载荷改 **3 个可映射属性**（含 `mature_year`）⇒ CARD 写面收 3 键、本地 plan 也 3 键 --- */
+/* --- C1–C7：载荷改 **3 个可映射属性**（含 `mature_year`）⇒ CARD 写面收 3 键、本地 plan **只有 `updated_at`**（属性不落本地） --- */
 resetAdmin()
 resetCard('ok')
-const C3_KEYS = ['dynasty', 'mature_year', 'name']
-const C1 = await adminUpdate({ person_id: 'PR000000001', name: '改名後', dynasty: '宋', mature_year: '1850' })
+const C3_KEYS = ['courtesy_name', 'mature_year', 'native_place']
+const C1 = await adminUpdate({ person_id: 'PR000000001', courtesy_name: '改號後', native_place: '改籍', mature_year: '1850' })
 check('C1', '改 3 个可映射属性（含 `mature_year`）⇒ `ok:true` ＋ `changed` 恰 3 键',
   { ok: true, changed: C3_KEYS },
   { ok: C1.ok === true, changed: (C1.changed || []).slice().sort() })
@@ -472,63 +484,65 @@ check('C2', 'CARD **恰 1 次** `updatePersonFields`：`person_id`＝本地 `car
     keys: Object.keys(CARD_FIELDS_1 || {}).sort()
   })
 check('C3', '三个值**原样过**（年份以本地字符串原样送 —— CARD 不校验，已知口径）',
-  { name: '改名後', dynasty: '宋', mature_year: '1850' },
+  { courtesy_name: '改號後', native_place: '改籍', mature_year: '1850' },
   {
-    name: CARD_FIELDS_1 && CARD_FIELDS_1.name,
-    dynasty: CARD_FIELDS_1 && CARD_FIELDS_1.dynasty,
+    courtesy_name: CARD_FIELDS_1 && CARD_FIELDS_1.courtesy_name,
+    native_place: CARD_FIELDS_1 && CARD_FIELDS_1.native_place,
     mature_year: CARD_FIELDS_1 && CARD_FIELDS_1.mature_year
   })
 check('C4', '顺序：CARD 请求是时间线**首项**，且此刻**零本地写**（先 CARD、后本地）',
   { first: 'card', localWrites: 0 }, { first: TIMELINE[0] && TIMELINE[0].kind, localWrites: ADMIN_JOURNAL.writes.length })
 {
   const planDoc = C1.plan && C1.plan.writes && C1.plan.writes[0] && C1.plan.writes[0].doc
-  check('C5', '本地 plan **恰 3 个属性键** ＋ `updated_at`（＝ CARD 那 3 键，不多不少）',
-    ['dynasty', 'mature_year', 'name', 'updated_at'], Object.keys(planDoc || {}).sort())
+  check('C5', '本地 plan **恰 1 个元数据键 `updated_at`**（CARD 那 3 键**不落本地** ⇒ 属性真源唯一在 CARD）',
+    ['updated_at'], Object.keys(planDoc || {}).sort())
   const persisted = await adminOps.persist(C1.plan)
   const row = adminRows('xiai_persons').find((item) => item.id === 'PR000000001')
-  check('C6', '`persist` 回 1 条更新 ＋ 三值到位（`mature_year` 仍走同一条本地路）',
-    { readouts: [{ collection: 'xiai_persons', action: 'update', updated: 1 }], name: '改名後', dynasty: '宋', mature: '1850' },
-    { readouts: persisted, name: row && row.name, dynasty: row && row.dynasty, mature: row && row.mature_year })
+  check('C6', '`persist` 回 1 条更新 ＋ 本地行**三个变动属性一字未落**（属性真源 CARD ⇒ 本地只推 `updated_at`）',
+    { readouts: [{ collection: 'xiai_persons', action: 'update', updated: 1 }], courtesy: undefined, native: undefined, mature: undefined },
+    { readouts: persisted, courtesy: row && row.courtesy_name, native: row && row.native_place, mature: row && row.mature_year })
   check('C7', '时间线恰 `card` → `local`（CARD 先、本地后，全程仅这两次动作）',
     ['card', 'local'], TIMELINE.map((e) => e.kind))
 }
 
-/* --- C8–C11：`name_cht` **例外**：进本地、**不进 CARD 载荷**（不猜拆字） --- */
+/* --- C8–C11：**退场键 `name` / `name_cht` 整单拒**（原「`name_cht` 例外：不进 CARD 载荷、
+       却照落本地」分支**作废** —— 键面已收成 15 键，退场键连载荷都进不了门） --- */
 resetAdmin()
 resetCard('ok')
 const C8 = await adminUpdate({ person_id: 'PR000000001', name: '改名後', name_cht: '改名後', mature_year: '1850' })
-const CARD_FIELDS_8 = CARD_CALLS[0] && CARD_CALLS[0].payload.fields
-check('C8', '载荷含 `name_cht` ⇒ CARD 字段面**恰 2 键**（`name` ＋ `mature_year`），**`name_cht` 一字不出现**',
-  ['mature_year', 'name'], Object.keys(CARD_FIELDS_8 || {}).sort())
-check('C9', '同一载荷的本地 plan **恰 3 键**（`name_cht` 照落本地、不丢键）',
-  ['mature_year', 'name', 'name_cht', 'updated_at'],
-  Object.keys((C8.plan && C8.plan.writes && C8.plan.writes[0] && C8.plan.writes[0].doc) || {}).sort())
-check('C10', '`changed` 含 3 键（`name_cht` 仍算实际变动、仍回给调用方）',
-  ['mature_year', 'name', 'name_cht'], (C8.changed || []).slice().sort())
+const C8_SHAPE = Object.keys(C8).sort().join(',')
+check('C8', '载荷含**已退场键** `name` ＋ `name_cht`（夹带合法键 `mature_year`）⇒ `INVALID_FIELD` **整单拒**（键面封闭、不静默丢键）',
+  { ok: false, reason: 'INVALID_FIELD', shape: 'message,ok,reason' },
+  { ok: C8.ok, reason: C8.reason, shape: C8_SHAPE })
+check('C9', '该拒单**零 CARD 调用** ＋ **零本地写**（同载荷里的合法键也一并不出门 —— 不部分放行）',
+  { cardCalls: 0, localWrites: 0 },
+  { cardCalls: CARD_CALLS.length, localWrites: ADMIN_JOURNAL.writes.length })
+check('C10', '该拒单回包**无 `plan`、无 `row`**（落盘计划恒不产出）',
+  { hasPlan: false, hasRow: false },
+  { hasPlan: 'plan' in C8, hasRow: 'row' in C8 })
 
 resetAdmin()
 resetCard('ok')
 const C11 = await adminUpdate({ person_id: 'PR000000001', name_cht: '改' })
-check('C11', '**只**动 `name_cht` ⇒ **零 CARD 调用**（例外无可写字段）＋ 本地 plan 恰 1 键',
-  { ok: true, changed: ['name_cht'], cardCalls: 0, planKeys: ['name_cht', 'updated_at'] },
-  {
-    ok: C11.ok === true,
-    changed: C11.changed,
-    cardCalls: CARD_CALLS.length,
-    planKeys: Object.keys((C11.plan && C11.plan.writes && C11.plan.writes[0] && C11.plan.writes[0].doc) || {}).sort()
-  })
+check('C11', '**只**动 `name_cht` ⇒ 同样 `INVALID_FIELD` 整单拒 ＋ 零 CARD 调用 ＋ 零本地写（退场键不再「算实际变动」）',
+  { ok: false, reason: 'INVALID_FIELD', cardCalls: 0, localWrites: 0 },
+  { ok: C11.ok, reason: C11.reason, cardCalls: CARD_CALLS.length, localWrites: ADMIN_JOURNAL.writes.length })
 
-/* --- C12：**清空局限（如实断言，不隐藏）**：空值不写 CARD ⇒ 清空只落本地 --- */
+/* --- C12：**清空通道（本单接线）**：空值改走 `clear` ⇒ 清空不再「两头都无处落」 --- */
 resetAdmin()
 resetCard('ok')
-const C12 = await adminUpdate({ person_id: 'PR000000001', name: '' })
-check('C12', '清空 `name`（空串）⇒ 本地落 `null` ＋ **零 CARD 调用** —— **空值不写覆盖 ⇒ 清空同步不到 CARD**（已知局限）',
-  { ok: true, changed: ['name'], cardCalls: 0, local: null },
+const C12 = await adminUpdate({ person_id: 'PR000000001', birth_year: '' })
+const C12_CALL = CARD_CALLS[0]
+check('C12', '清空 `birth_year`（空串；种子行唯一有值的可写键）⇒ **CARD 收到 `clear:[\"birth_year\"]` 恰 1 次调用**（`fields` 恒 `{}`）**且** 本地 plan 恰 1 键 `updated_at`、不落该属性 —— 原「空值不写覆盖 ⇒ 清空同步不到 CARD」局限作废',
+  { ok: true, changed: ['birth_year'], cardCalls: 1, cardClear: ['birth_year'], cardFields: {}, planKeys: ['updated_at'], local: undefined },
   {
     ok: C12.ok === true,
     changed: C12.changed,
     cardCalls: CARD_CALLS.length,
-    local: C12.plan && C12.plan.writes && C12.plan.writes[0] && C12.plan.writes[0].doc.name
+    cardClear: C12_CALL && C12_CALL.payload && C12_CALL.payload.clear,
+    cardFields: C12_CALL && C12_CALL.payload && C12_CALL.payload.fields,
+    planKeys: Object.keys((C12.plan && C12.plan.writes && C12.plan.writes[0] && C12.plan.writes[0].doc) || {}).sort(),
+    local: C12.plan && C12.plan.writes && C12.plan.writes[0] && C12.plan.writes[0].doc.birth_year
   })
 
 /* --- C13：无实质变化 ⇒ 零 CARD 调用（触发条件是「变动」，不是「键在不在」） --- */
@@ -547,10 +561,10 @@ check('C13', '`birth_year` 同值写入 ⇒ 无实质变化（`changed:[]` ＋ `
 /* --- C14：无 `card_id` ＋ **可映射字段** ⇒ 整单拒（与 `mature_year` 那条既有行为一致） --- */
 resetAdmin({ xiai_persons: [{ _id: 'doc-person-1', id: 'PR000000001', code: 'PR000000001', card_id: '', name: '無卡指針' }] })
 resetCard('ok')
-const C14 = await adminUpdate({ person_id: 'PR000000001', name: '改' })
+const C14 = await adminUpdate({ person_id: 'PR000000001', biography: '改' })
 /* 守卫漏出即真跑 `persist`：绿态下无 `plan` ⇒ 零执行、写计数恒 0（与 B 段同尺）。 */
 if (C14.plan) await adminOps.persist(C14.plan)
-check('C14', '本地行无 `card_id` ＋ 可映射字段（`name`）⇒ `INVALID_ARG` 整单拒 ＋ 零本地写（**与 `mature_year` 既有行为一致**）',
+check('C14', '本地行无 `card_id` ＋ 可映射字段（`biography`）⇒ `INVALID_ARG` 整单拒 ＋ 零本地写（**与 `mature_year` 既有行为一致**）',
   { ok: false, reason: 'STORAGE_UNAVAILABLE', code: 'INVALID_ARG', hasPlan: false, localWrites: 0, cardCalls: 0 },
   {
     ok: C14.ok,

@@ -31,6 +31,9 @@
  * `openProposalEntry` —— **與登錄態解耦**（未登錄照常渲染可點，點擊走登錄引導帶 `redirect` 回本頁；
  * 已登錄就地打開共用提案框 `components/PersonProposalDialog.vue`）。表单不在本頁重建。
  * 水合未落定時數字位顯示占位「—」，**不得**說成「0 位」（panel 條的「共 <b>—</b> 位」同理）。
+ * 快照降級提示（**S4-D**）：`data-person-snapshot-notice` 一行小字；判据与文案**单点**在
+ * `services/personCards.js`（`isPersonSnapshotDegraded` / `PERSON_SNAPSHOT_NOTICE`），
+ * 读数 ＝ `personIndexStatus().source`（`bootstrap.js` 启动预热、零新增请求）⇒ CARD 正常 ⇒ **DOM 零命中**。
  * 上屏文案一律繁體（`*_chs` 副字段不上屏）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -42,7 +45,15 @@ import PersonProposalDialog from '../components/PersonProposalDialog.vue'
    緩存（24h localStorage）未過期 ⇒ 跳過只為統計行的 `catalogStatsExtra`（名錄取數照舊）。 */
 import { publishHeaderStats, clearHeaderStats, isHeaderStatsCacheFresh } from '../services/headerStats.js'
 /* 「僅基礎信息」徽标：判定**单点**在 `personCards.isBasicInfoOnlyCard`（详情页同一函数）。 */
-import { isBasicInfoOnlyCard } from '../services/personCards.js'
+/* **快照降级提示（S4-D 名录侧）**：判定单点 `isPersonSnapshotDegraded`、文案单点
+   `PERSON_SNAPSHOT_NOTICE`、读数单点 `personIndexStatus()` —— 与详情页同一份字面，
+   本頁不另造第二份。 */
+import {
+  isBasicInfoOnlyCard,
+  personIndexStatus,
+  isPersonSnapshotDegraded,
+  PERSON_SNAPSHOT_NOTICE
+} from '../services/personCards.js'
 /* **派生分期（單點真源）**：`utils/periodFromYear.js` —— 年段表 `PERIOD_RANGES` 與判年
    （`periodLabel` / `maturePeriodLabel` / `birthPeriodLabel`）都在那一處，**本視圖不另寫判年**。 */
 import { PERIOD_RANGES, periodLabel, maturePeriodLabel, birthPeriodLabel } from '../utils/periodFromYear.js'
@@ -90,6 +101,15 @@ const rosterRows = computed(() => persons.listPersons())
 /* 數據源狀態：首屏水合未落定時 `listPersons()` 回空集 —— 此刻**不得**把「還沒讀到」說成
    「名錄暫無資料」，故讀數據層的狀態讀數（`pending` ⇒ 載入態 / `failed` ⇒ 可重試失敗態）。 */
 const source = computed(() => seals.dataSourceState())
+
+/* ------------------------------ 快照降级提示（S4-D 名录侧） ------------------------------
+   名录行来自本机镜像（`listPersons()` 行上**无 `source` 键**）⇒ 名录侧唯一带
+   `source === 'snapshot'` 的读数是 `personCards.personIndexStatus().source`
+   （由 `services/bootstrap.js::loadPersonIndex` 启动预热 ⇒ **零新增网络请求**）。
+   判据单点 `isPersonSnapshotDegraded`（＝ `source === 'snapshot'`）：
+   CARD 正常 ⇒ `card` ⇒ `v-if` 恒假 ⇒ **DOM 零命中**；索引未落定 ⇒ `source: ''` ⇒ 同样零渲染。
+   `indexState` 是 `shallowRef` ⇒ 在本 computed 内读即被追踪（索引落定 / 失败都会重算）。 */
+const snapshotDegraded = computed(() => isPersonSnapshotDegraded(personIndexStatus().source))
 
 /* ------------------------------ 行派生（只讀） ------------------------------ */
 
@@ -450,6 +470,17 @@ const emptyBody = computed(() => {
         </div>
       </div>
 
+      <!-- 快照降级提示（S4-D 契约）：`personIndexStatus().source === 'snapshot'`（主庫不可用、
+           讀的是快照）⇒ 一行小字；CARD 正常 / `card` / `local-fallback` / 缺 `source` /
+           索引未落定 ⇒ `v-if` 恆假 ⇒ **DOM 零命中**（實測四頁快照提示命中數應為 0）。
+           判据单点 `personCards.isPersonSnapshotDegraded`、文案单点
+           `personCards.PERSON_SNAPSHOT_NOTICE`（本頁不另造第二份字面）。 -->
+      <p
+        v-if="snapshotDegraded"
+        class="roster__snapshot"
+        data-person-snapshot-notice
+      >{{ PERSON_SNAPSHOT_NOTICE }}</p>
+
       <!-- A–Z 豎索引：只列有人的字母（含末尾 `#`）；搜索態整個不渲染。 -->
       <nav v-if="indexLetters.length" class="roster__rail" aria-label="姓氏首字母索引">
         <button
@@ -727,6 +758,15 @@ const emptyBody = computed(() => {
 
 .roster__note b {
   color: var(--c-brand-strong);
+}
+
+/* 快照降级小字（S4-D 名录侧）：与 `.roster__note` 同号同色，只少一道分隔线 ——
+   「快照 · 主庫暫不可用」不抢主信息。恒 `v-if` 门 ⇒ 常态零 DOM。 */
+.roster__snapshot {
+  margin: 0;
+  padding: var(--s-2) 0 0;
+  color: var(--c-text-muted);
+  font-size: var(--t-sm);
 }
 
 .roster__panel {

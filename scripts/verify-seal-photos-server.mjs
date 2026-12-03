@@ -759,8 +759,8 @@ section('F', '静态门：集合登记 22→23 / 可选读白名单 / PUBLIC_OPS
 
 {
   const collections = Object.keys(ops.COLLECTIONS)
-  check('F1', '⑥ 集合登记：`COLLECTIONS` **恰 23 成员**（22 → 23）、`sealPhotos` ＝ `xiai_seal_photos`、全部 `^xiai_` 前缀', {
-    count: 23,
+  check('F1', '⑥ 集合登记：`COLLECTIONS` **恰 24 成员**（23 → 24；S4-A 新增 `personSnapshots`）、`sealPhotos` ＝ `xiai_seal_photos`、全部 `^xiai_` 前缀', {
+    count: 24,
     sealPhotos: 'xiai_seal_photos',
     prefix: true
   }, {
@@ -774,10 +774,10 @@ section('F', '静态门：集合登记 22→23 / 可选读白名单 / PUBLIC_OPS
   const optionalStart = opsSource.indexOf('const OPTIONAL_READ_COLLECTIONS = Object.freeze([')
   const optionalEnd = opsSource.indexOf('])', optionalStart)
   const optionalBlock = optionalStart === -1 || optionalEnd === -1 ? '' : opsSource.slice(optionalStart, optionalEnd)
-  check('F2', '⑥ `OPTIONAL_READ_COLLECTIONS` 白名单**含 `COLLECTIONS.sealPhotos`**（「集合不存在 ≡ 零行」的可选读面；块内恰 7 个 `COLLECTIONS.*` 成员）', {
+  check('F2', '⑥ `OPTIONAL_READ_COLLECTIONS` 白名单**含 `COLLECTIONS.sealPhotos`**（「集合不存在 ≡ 零行」的可选读面；块内恰 8 个 `COLLECTIONS.*` 成员，S4-A 新增 `personSnapshots`）', {
     parsed: true,
     hasSealPhotos: true,
-    members: 7
+    members: 8
   }, {
     parsed: optionalStart !== -1 && optionalEnd !== -1,
     hasSealPhotos: optionalBlock.indexOf('COLLECTIONS.sealPhotos') !== -1,

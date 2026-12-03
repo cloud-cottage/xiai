@@ -348,7 +348,6 @@ function rowWithCardAttributes(row) {
     merged.courtesy_name = ''
     merged.art_name = ''
     merged.zhaihao = ''
-    merged.dynasty = ''
     merged.cbdb_id = ''
     merged.biehao_text = ''
     merged.zhaihao_alts = []
@@ -359,7 +358,6 @@ function rowWithCardAttributes(row) {
   merged.courtesy_name = attrs.courtesy_name
   merged.art_name = attrs.art_name
   merged.zhaihao = attrs.zhaihao
-  merged.dynasty = attrs.dynasty
   merged.cbdb_id = attrs.cbdb_id
   merged.biehao_text = attrs.biehao_text
   merged.zhaihao_alts = attrs.zhaihao_alts
@@ -1523,17 +1521,26 @@ export { emptyPersonImportPayload }
    ============================================================================ */
 
 /**
- * **可编辑字段面（14 个；本单 13 → 14：＋`mature_year`）** —— 与服务端 `PERSON_EDIT_ALLOWED_KEYS`
- * （除 `person_id`）**同值**；客户端只按本表挑键转发（**未传的键根本不出现在载荷里**
+ * **可编辑字段面（15 个）** —— 与服务端 `PERSON_EDIT_ALLOWED_KEYS`（除 `person_id`）
+ * **同值**；客户端只按本表挑键转发（**未传的键根本不出现在载荷里**
  * ⇒ 服务端「未传 ＝ 不改」）。
- * ★ 过渡期（本单）：服务端 `PERSON_EDIT_ALLOWED_KEYS` 的 `mature_year` 由**服务端单**补入；
- *   在那之前客户端先行 14 键（`scripts/verify-person-update.mjs::J6` 按「服务端键面 ＋ `mature_year`」
- *   钉过渡期同集，服务端落地后回改逐字同集）。
+ *
+ * **姓名落点改判（本单）**：`name` / `name_cht` **不再是可编辑字段** —— CARD 的真源是
+ * **拆分四键**（`family_name` / `given_name` ＝ plain 面、`family_name_cht` / `given_name_cht`
+ * ＝ 繁体位），全名 `name` 可由姓＋名拼出（读面照读，本表只管**写**）。详情页表单因此由
+ * 「姓名 / 姓名（繁體）」两个单框改成 **「姓 / 名」两个输入**（`data-person-edit-field`
+ * ＝ `family_name` / `given_name`），输入值**同值写入 plain ＋ cht 两键 ⇒ 四键同值**；
+ * 两框全空 ⇒ 前端拦（提示「姓與名不可全空」）。
+ * 本表随之 **13 → 15**：去 `name` / `name_cht`、加四个姓名键；`dynasty` 早于本单退场
+ * （S4-D），服务端写面亦已同步删除 ⇒ **两侧键面逐字同集（15）**。
+ * ★ 长度上限不在本层复制：一律沿服务端 `PERSON_EDIT_STRING_LIMITS`（四个姓名键各 40 字），
+ *   超限由服务端值域门拒（前端只拦「两框全空」这一条服务端无法替前端判的规则）。
  */
 export const PERSON_EDITABLE_FIELDS = Object.freeze([
-  'name',
-  'name_cht',
-  'dynasty',
+  'family_name',
+  'given_name',
+  'family_name_cht',
+  'given_name_cht',
   'courtesy_name',
   'courtesy_alt_names',
   'art_name',
@@ -1545,6 +1552,20 @@ export const PERSON_EDITABLE_FIELDS = Object.freeze([
   'death_year',
   'mature_year',
   'biography'
+])
+
+/**
+ * **姓名两框的键面**（＝ 上表前四键；**表单只渲染 `family_name` / `given_name` 两个输入**，
+ * `*_cht` 两位由输入值同值补齐、无独立输入框）。
+ * 为什么单列：`saveEdit` 要对这四键走**专门的成对写入规则**（非空侧写 plain ＋ cht 两键、
+ * 空侧一律不送 ⇒「另一侧不动」、两框全空 ⇒ 拦下），与其余字段的「只送改動過的欄」通用
+ * 循环分支不同 ⇒ 单点可查、离线可断言。
+ */
+export const PERSON_NAME_EDIT_FIELDS = Object.freeze([
+  'family_name',
+  'given_name',
+  'family_name_cht',
+  'given_name_cht'
 ])
 
 /**
@@ -1617,7 +1638,7 @@ export function canEditPersonInfo(actor, personCode) {
  * `person_id` 必填）→ ③ `admin.js::adminWriteGate('updatePerson', …)`
  * （取证 → 过门；服务端依次跑**封闭键面 → 值域门 → 身份门 → 读行 → 存在性门 → 写入**）。
  *
- * @param {object} fields 载荷面：`person_id` ＋ 13 个可写字段（**未传的键 ＝ 不改**；
+ * @param {object} fields 载荷面：`person_id` ＋ 15 个可写字段（**未传的键 ＝ 不改**；
  *   空串 / 空数组 ＝ 清除）。数组欄（`PERSON_MULTI_VALUE_FIELDS`）在本层**单点拆项**：
  *   多行文本字符串 ⇒ 数组、空串 ⇒ `[]`、`null` ⇒ `null`（见 `normalizePersonMultiValue`）
  * @returns {Promise<{ok:true, row:object, changed:string[]}

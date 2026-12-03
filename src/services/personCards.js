@@ -1,16 +1,17 @@
 /**
  * 玺爱 · **印人属性读面（CARD 主库优先，本地降级）**
  * ============================================================================
- * 为什么单独立档：人物属性（姓名 / 字 / 號 / 齋號 / 別署齋號 / 別號 / 朝代 / CBDB / 籍貫 / 小传）
+ * 为什么单独立档：人物属性（姓名 / 字 / 號 / 齋號 / 別署齋號 / 別號 / CBDB / 籍貫 / 小传）
  * 的**主存储已迁到 CARD**（`card-api` 集合 `card_persons`）。本文件是前端**唯一**知道
  * 「怎么取 CARD 人物数据」的地方 —— 名录、详情、广场卡片显示名、印人选择器**一律**经此。
  *
  * 读面契约（两个公开只读 op；已上线，`PUBLIC_OPS` 成员）：
- *   · `listPersonCards` 载荷 `{include_biehao:true}` ⇒ `{ok, generated_at, count, rows[12 键]}`；
- *     CARD 不可用时云函数降级读本地镜像并在回包追加 `source:'local-fallback'`（显式标记）。
+ *   · `listPersonCards` 载荷 `{include_biehao:true}` ⇒ `{ok, generated_at, count, rows[…]}`；
+ *     CARD 不可用时云函数降级读本地镜像并在回包追加 `source:'local-fallback'`（显式标记）；
+ *     回包带 `source:'snapshot'` ＝ **主庫暫不可用、读的是快照**（前端据此上屏降级提示）。
  *     索引行键面：`person_id(九位) / name / family_name / given_name / courtesy_name /
- *     art_name / zhaihao / dynasty / tags / cbdb_id`（`include_biehao` 再加
- *     `biehao_text` / `zhaihao_alts`）。
+ *     art_name / zhaihao / birth_year / mature_year / tags / cbdb_id`（`include_biehao` 再加
+ *     `biehao_text` / `zhaihao_alts`）—— **零 `dynasty`**（人物朝代字段本单退场）。
  *   · `getPersonCard` 载荷 `{person_id}`（**九位号或 `PR…` 均可**）⇒ `{ok, person}`（全字段）。
  *
  * 硬口径（逐条）：
@@ -21,12 +22,12 @@
  *   · **响应式**：索引状态放在 `shallowRef`（与 `data/cloudbase.js` 同一套「现有响应式机制」，
  *     **不引新状态库**）⇒ 快照到位后，读它的 `computed`（卡片显示名等）自动重算重渲。
  *   · **零新依赖**：只用工程既有 `vue` ＋ `data/cloudbaseFn.js`（云函数调用缝）。
- *   · **本地 `xiai_persons` 降为 fallback**：CARD 值非空则用 CARD 值，CARD 缺席/为空才回落本地
- *     属性字段 —— 这正是「把本地属性字段置空后全站显示仍正确」的判据。
+ *   · **本地 `xiai_persons` 退为「定位行」（S4-D）**：属性面**只认 CARD 索引行**，CARD 缺席
+ *     一律 `null`（显示层各自回落到行上的姓名字段）—— 这正是「把本地属性字段删干净后
+ *     全站显示仍正确」的判据；本文件不再读任何本地属性键。
  *
- * 调试钩子 `?cardsOnly=1`（**仅调试用，规范待登记**）：
- *   URL 带该参数 ⇒ `personAttributesOf()` **忽略本地属性字段**、只认 CARD；CARD 未就绪 / 失败时
- *   **宁可不显示也不回退**，用来暴露「还有谁在偷偷依赖本地字段」。生产不留常驻入口，无参数即失效。
+ * 调试闸门 `?cardsOnly=1`（**仅调试用，规范待登记**）：URL 带该参数时行为与常态**恒等**
+ * （本地属性面已退场 ⇒ 无回退可关），保留该开关只为不打穿既有调用点与探针。
  */
 
 import { shallowRef } from 'vue'
@@ -52,6 +53,26 @@ export const GET_PERSON_CARD_OP = 'getPersonCard'
 /** 云函数降级标记字面值（回包出现 ⇒ 索引行其实来自本地镜像）。 */
 export const PERSON_CARD_SOURCE_LOCAL = 'local-fallback'
 
+/**
+ * **快照降级标记字面值（S4-D 契约）**：人物读回包（`listPersonCards` / `getPersonCard`）
+ * 带 `source:'snapshot'` ＝ **主庫暫不可用、读的是快照**。CARD 路不带 `source`（前端归一成
+ * `'card'`）⇒ 该提示**不得**出现在 CARD 结果上。
+ */
+export const PERSON_CARD_SOURCE_SNAPSHOT = 'snapshot'
+
+/** 上屏提示文案（**单点**；详情页 / 名录页共用，繁體、`s2t(x) === x`）。 */
+export const PERSON_SNAPSHOT_NOTICE = '快照 · 主庫暫不可用'
+
+/**
+ * **快照降级提示判据（全仓单点）**：`source === 'snapshot'` ⇒ 详情页 / 名录页各上屏一行
+ * 小字提示（不抢主信息）。`card` / `local-fallback` / 缺 `source` ⇒ `false`（零渲染）。
+ * @param {*} source 人物读回包的 `source`
+ * @returns {boolean}
+ */
+export function isPersonSnapshotDegraded(source) {
+  return textOf(source) === PERSON_CARD_SOURCE_SNAPSHOT
+}
+
 /** 详情缓存 TTL（毫秒）。 */
 export const PERSON_DETAIL_CACHE_TTL_MS = 60000
 
@@ -69,13 +90,19 @@ const ATTRIBUTE_KEYS = Object.freeze([
   'courtesy_name',
   'art_name',
   'zhaihao',
-  'dynasty',
   'cbdb_id',
-  /* **成熟年代（本单）**：CARD 索引行带则投影、不带 ⇒ 空串（读面不裁键，字段进库才不白搭）。 */
+  /* **成熟年代（S3）**：CARD 索引行带则投影、不带 ⇒ 空串（读面不裁键，字段进库才不白搭）。 */
   'mature_year',
   'biehao_text',
   'zhaihao_alts'
 ])
+
+/** 年份缺值归一：缺键 / `null` / `0` / 非数字 ⇒ `null`（＝空；两种缺值形状同义）。 */
+function yearOrNull(value) {
+  if (value === null || value === undefined || value === '') return null
+  const num = Number(value)
+  return Number.isFinite(num) && num !== 0 ? Math.round(num) : null
+}
 
 /** 单值取文本（`null` / `undefined` ⇒ `''`；其余 `String().trim()`）。 */
 function textOf(value) {
@@ -94,7 +121,7 @@ function textsOf(value) {
 }
 
 /**
- * **调试闸门**（仅调试用，规范待登记）：URL 带 `?cardsOnly=1` ⇒ 只认 CARD，不回退本地属性字段。
+ * **调试闸门**（仅调试用，规范待登记）：URL 带 `?cardsOnly=1` ⇒ 只认 CARD（本地属性面已退场，行为恒等）。
  * 每次**调用时**读 `location.search`（路由 `pushState` 改 URL 后即时生效；无 window 环境 ⇒ false）。
  * @returns {boolean}
  */
@@ -154,7 +181,7 @@ export function personIndexRows() {
   return state && state.ok === true && Array.isArray(state.rows) ? state.rows : []
 }
 
-/** 索引行归一（封闭 10/12 键面；`person_id` 缺失 ⇒ 丢弃该行）。 */
+/** 索引行归一（封闭鍵面；`person_id` 缺失 ⇒ 丢弃该行；**零 `dynasty`**）。 */
 function normalizeIndexRow(row) {
   if (!row || typeof row !== 'object') return null
   const personId = textOf(row.person_id)
@@ -170,7 +197,10 @@ function normalizeIndexRow(row) {
     courtesy_name: textOf(row.courtesy_name),
     art_name: textOf(row.art_name),
     zhaihao: textOf(row.zhaihao),
-    dynasty: textOf(row.dynasty),
+    /* **生卒 / 成熟年代**（S1 起随索引下发）：`0` 与 `null` 两种缺值形状**一律归 `null`**
+       （＝空 ⇒ 派生分期 `periodLabel()` 返空串，不把 `0` 当年份上屏）。 */
+    birth_year: yearOrNull(row.birth_year),
+    mature_year: yearOrNull(row.mature_year),
     tags: textsOf(row.tags),
     cbdb_id: textOf(row.cbdb_id),
     biehao_text: textOf(row.biehao_text),
@@ -269,7 +299,7 @@ export function resetPersonCardsCache() {
 }
 
 /* ---------------------------------------------------------------------------
-   2. 本地 `xiai_persons` 行（fallback 投影，与云侧降级口径同向）
+   2. 本地 `xiai_persons` 行（**定位行**：只取 `id` / `code` / `_id` / `card_id`，不产属性）
    ------------------------------------------------------------------------- */
 
 /** 按 `id` / `code` / `_id` / 九位 CARD 号（`card_id`）取本地印人行（未命中 ⇒ `null`）。
@@ -291,56 +321,14 @@ function localPersonRowOf(personId) {
   )
 }
 
-/** 本地行 ⇒ 属性面（**与 CARD 索引行同形**；旧三数组兼容取首项）。 */
-function localAttributesOf(row) {
-  if (!row || typeof row !== 'object') return null
-  const courtesy = textsOf(row.courtesy_names)
-  const art = textsOf(row.art_names)
-  const alias = textsOf(row.alias_names)
-  const family = textOf(row.family_name)
-  const given = textOf(row.given_name)
-  const courtesyName = textOf(row.courtesy_name) || courtesy[0] || ''
-  const artName = textOf(row.art_name) || art[0] || ''
-  const biehao = textOf(row.biehao_text) || art.slice(1).concat(alias).filter(Boolean).join('\n')
-  return {
-    name: `${family}${given}` || textOf(row.name_full) || textOf(row.name) || courtesyName || artName,
-    family_name: family,
-    given_name: given,
-    courtesy_name: courtesyName,
-    art_name: artName,
-    zhaihao: textOf(row.zhaihao),
-    dynasty: textOf(row.dynasty),
-    cbdb_id: textOf(row.cbdb_id),
-    biehao_text: biehao,
-    zhaihao_alts: textsOf(row.zhaihao_alts)
-  }
-}
-
-/** 索引行 ⇒ 属性面（恰 10 键；空值 ⇒ 空串 / 空数组）。 */
+/** 索引行 ⇒ 属性面（恰 `ATTRIBUTE_KEYS` 12 键；空值 ⇒ 空串 / 空数组）。
+ *  **本地属性面已退场（S4-D）**：不再有 `localAttributesOf` —— `xiai_persons` 的旧属性键
+ *  （含 `dynasty`）本单删除，本地行只当**定位行**用（取 `id` / `card_id`），不产属性。 */
 function attributesOfCardRow(row) {
   if (!row || typeof row !== 'object') return null
   const out = {}
   ATTRIBUTE_KEYS.forEach((key) => {
     out[key] = key === 'zhaihao_alts' ? textsOf(row[key]) : textOf(row[key])
-  })
-  return out
-}
-
-/**
- * 逐字段合并：**CARD 非空优先**，CARD 为空才取本地值（数组同理）。
- * 「CARD 優先、本地降級」在字段粒度上成立 ⇒ 迁移未覆盖的零散字段（如某人的 `zhaihao`）不会因
- * CARD 侧空值而消失。
- */
-function mergeAttributes(card, local) {
-  if (!card) return local
-  if (!local) return card
-  const out = {}
-  ATTRIBUTE_KEYS.forEach((key) => {
-    if (key === 'zhaihao_alts') {
-      out[key] = Array.isArray(card[key]) && card[key].length > 0 ? card[key] : local[key] || []
-    } else {
-      out[key] = textOf(card[key]) || textOf(local[key])
-    }
   })
   return out
 }
@@ -368,15 +356,17 @@ export function indexRowOfPrId(prId) {
 }
 
 /**
- * **印人属性（CARD 优先，本地 fallback）** —— 全站显示名 / 字号 / 齋號的唯一数据源。
+ * **印人属性（CARD 单点）** —— 全站显示名 / 字号 / 齋號的唯一数据源。
  *
- * 只读**已加载**的索引快照（内部零 `await`）⇒ 可在 `computed` / 渲染路径直接调用；
- * 快照未就绪时返回本地投影（索引到位后因 `shallowRef` 变更自动重算）。
+ * 只读**已加载**的索引快照（内部零 `await`）⇒ 可在 `computed` / 渲染路径直接调用。
+ * **本地属性面已退场（S4-D）**：不再从 `xiai_persons` 的旧属性键兜底 —— 索引未就绪 /
+ * 该人不在索引 ⇒ `null`（显示层各自回落到行上的姓名字段，见 `data/db.js::personDisplayName`；
+ * `?cardsOnly=1` 的「宁可不显示也不回退」语义由此变成**恒等**）。
  *
  * @param {string|object} prIdOrRow 本地编号（`PR…` / 九位号）或本地印人行（供批量合并少走查找）
  * @returns {null|{name:string, family_name:string, given_name:string, courtesy_name:string,
- *   art_name:string, zhaihao:string, dynasty:string, cbdb_id:string, biehao_text:string,
- *   zhaihao_alts:string[]}} 无任何数据（或 `?cardsOnly=1` 且 CARD 未就绪）⇒ `null`
+ *   art_name:string, zhaihao:string, cbdb_id:string, biehao_text:string,
+ *   mature_year:string, zhaihao_alts:string[]}} 无任何数据 ⇒ `null`
  */
 export function personAttributesOf(prIdOrRow) {
   const localRow = prIdOrRow && typeof prIdOrRow === 'object' ? prIdOrRow : localPersonRowOf(prIdOrRow)
@@ -393,10 +383,7 @@ export function personAttributesOf(prIdOrRow) {
     const state = indexState.value
     return cardId && state && state.ok === true && state.byId.has(cardId) ? state.byId.get(cardId) : null
   })()
-  const fromCard = cardRow ? attributesOfCardRow(cardRow) : null
-  if (cardsOnlyMode()) return fromCard
-  const fromLocal = localRow ? localAttributesOf(localRow) : null
-  return mergeAttributes(fromCard, fromLocal)
+  return cardRow ? attributesOfCardRow(cardRow) : null
 }
 
 /* ---------------------------------------------------------------------------
@@ -405,8 +392,8 @@ export function personAttributesOf(prIdOrRow) {
 
 /**
  * **详情类字段键面**（＝「仅基础信息」判定的封闭清单；逐字来自本单口径）。
- * 这 10 键**全空** ⇒ 该卡只余「姓名 ／ 朝代」（CARD 578 张里有 8 张无 `biography`、
- * 7 张连字 / 號 / 別号 / 齋號 / 生卒 / 籍貫 / 标签键都没有 ⇒ 详情页只剩姓名＋朝代）。
+ * 这 10 键**全空** ⇒ 该卡只余「姓名」（CARD 578 张里有 8 张无 `biography`、
+ * 7 张连字 / 號 / 別号 / 齋號 / 生卒 / 籍貫 / 标签键都没有 ⇒ 详情页只剩姓名）。
  * 键**缺失**与空值同义（索引行没有 `biography` / `native_place` / 生卒 ⇒ 视为空）。
  */
 const BASIC_INFO_ONLY_DETAIL_KEYS = Object.freeze([
@@ -435,7 +422,7 @@ function isEmptyDetailValue(value) {
  * 不得在视图里各写一套（口径变更只改这里）。
  *
  * @param {object} row 印人行（CARD 详情全字段 / 名录合并行 / 索引行均可；缺键＝空）
- * @returns {boolean} `true` ＝ 该卡详情类字段全空（只余姓名 / 朝代）；`null` / 非对象 ⇒ `false`
+ * @returns {boolean} `true` ＝ 该卡详情类字段全空（只余姓名）；`null` / 非对象 ⇒ `false`
  */
 export function isBasicInfoOnlyCard(row) {
   if (!row || typeof row !== 'object') return false
@@ -508,7 +495,6 @@ function normalizePersonDetail(person, fallbackId) {
     zhaihao_alts: textsOf(src.zhaihao_alts),
     biehao_text: textOf(src.biehao_text) || art.slice(1).concat(alias).filter(Boolean).join('\n'),
     alias_names: alias,
-    dynasty: textOf(src.dynasty),
     native_place: textOf(src.native_place),
     native_place_chs: textOf(src.native_place_chs),
     biography: textOf(src.biography),
@@ -522,25 +508,35 @@ function normalizePersonDetail(person, fallbackId) {
   }
 }
 
-/** 本地行 ⇒ 详情同形（降级路；与 CARD 路逐键同形）。 */
+/**
+ * 本地行 ⇒ 详情同形（降级路；与 CARD 路逐键同形）。
+ * **本地属性面已退场（S4-D）**：`localAttributesOf` 本单删除 —— 姓名 / 字 / 號 / 齋號 /
+ * 別號就地从行上的**单值键 ＋ 旧三数组（取首项）**取，`dynasty` 键一并不收。
+ */
 function localPersonDetailOf(row, fallbackId) {
-  const attrs = localAttributesOf(row) || {}
-  const base = normalizePersonDetail(
+  const src = row && typeof row === 'object' ? row : {}
+  const courtesy = textsOf(src.courtesy_names)
+  const art = textsOf(src.art_names)
+  const alias = textsOf(src.alias_names)
+  const family = textOf(src.family_name)
+  const given = textOf(src.given_name)
+  const courtesyName = textOf(src.courtesy_name) || courtesy[0] || ''
+  const artName = textOf(src.art_name) || art[0] || ''
+  return normalizePersonDetail(
     {
       person_id: textOf(row && row.card_id) || textOf(row && row.id) || textOf(fallbackId),
-      name: `${attrs.family_name || ''}${attrs.given_name || ''}` || attrs.name,
-      family_name: attrs.family_name,
-      given_name: attrs.given_name,
+      name: `${family}${given}` || textOf(src.name_full) || textOf(src.name) || courtesyName || artName,
+      family_name: family,
+      given_name: given,
       /* 繁体姓名面：本地行**通常没有**这两键 ⇒ `textOf` 归一成空串（不报错、不臆造）。 */
       family_name_cht: row && row.family_name_cht,
       given_name_cht: row && row.given_name_cht,
-      courtesy_name: attrs.courtesy_name,
-      art_name: attrs.art_name,
-      zhaihao: attrs.zhaihao,
-      zhaihao_alts: attrs.zhaihao_alts,
-      biehao_text: attrs.biehao_text,
-      dynasty: attrs.dynasty,
-      cbdb_id: attrs.cbdb_id,
+      courtesy_name: courtesyName,
+      art_name: artName,
+      zhaihao: textOf(src.zhaihao),
+      zhaihao_alts: textsOf(src.zhaihao_alts),
+      biehao_text: textOf(src.biehao_text) || art.slice(1).concat(alias).filter(Boolean).join('\n'),
+      cbdb_id: textOf(src.cbdb_id),
       courtesy_names: row && row.courtesy_names,
       art_names: row && row.art_names,
       alias_names: row && row.alias_names,
@@ -555,7 +551,6 @@ function localPersonDetailOf(row, fallbackId) {
     },
     fallbackId
   )
-  return base
 }
 
 /** 本地 thin 行 ⇒ CARD 九位号（无本地行 / 无 `card_id` ⇒ 空串）。 */
@@ -629,7 +624,7 @@ async function fetchPersonDetail(id, requestId = '') {
  * 本地映射、更快）；无映射才按原样送（云函数两种编号都认）。
  * @param {string} idOrPrId
  * @param {{force?:boolean}} [options]
- * @returns {Promise<{ok:true, person:object, source:'card'|'local-fallback'|'local'}
+ * @returns {Promise<{ok:true, person:object, source:'card'|'snapshot'|'local-fallback'|'local'}
  *   |{ok:false, reason:string, message:string}>}
  */
 export async function loadPersonDetail(idOrPrId, options = {}) {
