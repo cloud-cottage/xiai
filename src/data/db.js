@@ -81,8 +81,9 @@ import { storeArtifactBytes, AUTHORITY_STORAGE_SERVER } from '../services/imageA
    的**已加载快照**，同步只读、零 `await`），CARD 缺席才回退本地属性字段。
    注：data → services 的 import 在本文件已有先例（上一行的 `imageAuthority.js`）。 */
 /* **作者指针单点（本单）**：`resolveAuthorName` 第一级「按 id 取索引行」只经
-   `indexRowOfPrId`（先 CARD 九位号 `author_card_id`、再 `author_person_id`），**取名仍调
-   `personDisplayName`** —— 两边都只在**函数体内**使用对方导出，与既有 `personAttributesOf`
+   `indexRowOfPrId`（先 CARD 九位号 `author_card_id`、再 `author_person_id`），**取名经
+   `preferredPersonName`**（通称 `renowned_name` trim 非空 ⇒ 用它，否则回落 `personDisplayName`
+   —— 现名派生一字未改）—— 两边都只在**函数体内**使用对方导出，与既有 `personAttributesOf`
    循环同族（见 `services/personCards.js` 头注）。 */
 import { personAttributesOf, cardsOnlyMode, indexRowOfPrId } from '../services/personCards.js'
 import {
@@ -2786,20 +2787,43 @@ export function personReferenceDenial(personId) {
 const AUTHOR_PERSON_REF_PATTERN = /^(?:PR\d{9}|\d{9})$/
 
 /**
+ * **作者显示名的「通称优先」一层（单点，冻结）**：`renowned_name`（通称 / 享名，**trim 非空**）
+ * ⇒ 直接用它；否则原样交给 `personDisplayName`（现名派生链 —— 繁体姓＋名 → 旧
+ * `family_name`/`given_name` → `name` → 字 → 號，**本函数一字未改它**）。
+ *
+ * 为什么只加在**作者链**上：名录页 / 详情页 h1 的显示名仍走 `personDisplayName`（那是另一条
+ * 冻结口径，本单不动）；本单只让**卡片 / 详情 / 导出的作者胶囊**优先显示通称。
+ *
+ * **两腿同改**：`resolveAuthorName` 的索引行腿与本地行腿都经本函数 ⇒ 视图层不得另写一套通称
+ * 判定。本地 `xiai_persons` 行已无属性键（S4-D）⇒ 该腿通常无 `renowned_name`，自然回落
+ * `personDisplayName`（索引未就绪 / 缺键一律不报错、不编造）。
+ * @param {object|null} row 索引行（`indexRowOfPrId` 产物）/ 本地印人行（`personById` 产物）
+ * @returns {string} 通称 / 现名派生（皆无 ⇒ `''`，交由调用方继续回落）
+ */
+export function preferredPersonName(row) {
+  if (!row || typeof row !== 'object') return ''
+  const renowned = row.renowned_name
+  if (hasText(renowned)) return String(renowned).trim()
+  return personDisplayName(row)
+}
+
+/**
  * **作者显示名解析（§4.1｜单点，冻结）**：
  *   ① **已加载的 CARD 人物索引快照**（`personCards.indexRowOfPrId`；**同步、零 `await`、零新增
  *      网络**）：先看卡片行的 `author_card_id`（CARD 九位 `person_id`，本单新增键）、再看
- *      `author_person_id` —— **两键都先过值域门**，命中索引行 ⇒ **取名仍走 `personDisplayName`**
- *      （繁体姓＋名 → 旧 `family_name`/`given_name` → `name` → 字 → 號）。
+ *      `author_person_id` —— **两键都先过值域门**，命中索引行 ⇒ **取名走 `preferredPersonName`**
+ *      （通称 `renowned_name` trim 非空 ⇒ 用它；否则 `personDisplayName`：繁体姓＋名 → 旧
+ *      `family_name`/`given_name` → `name` → 字 → 號）。
  *      **索引未就绪 / 该人不在索引 ⇒ 本帧回落到 ②**（不编造名字、不缓存假值；`shallowRef`
  *      快照到位后由响应式重算自动补上正确值）。
- *   ② **既有链一字未改**：`author_person_id` → 本地印人行 `personById` → `personDisplayName`。
+ *   ② **既有链一字未改（取名同经 `preferredPersonName`）**：`author_person_id` → 本地印人行
+ *      `personById` → 通称优先 / 现名派生。
  *   ③ 旧 `author` 自由文本 → 皆空 ⇒「佚名」。
  * **解析恰一处、零第二套名表**；卡片 / 详情 / 导出（`sealExport.js`）/ 文本导出（`utils/file.js`）
  * **一律经本函数**取名，**不得各自再实现一套**。
  * @param {object|null} row 印面行 / 印章行 / 卡片行（带可空 `author_card_id`、
  *   `author_person_id` 与历史 `author` 文本）
- * @returns {string} 印人显示名 / 旧作者文本 /「佚名」（**永不回空串**）
+ * @returns {string} 印人显示名（通称优先）/ 旧作者文本 /「佚名」（**永不回空串**）
  */
 export function resolveAuthorName(row) {
   const rawCardId = row ? row.author_card_id : ''
@@ -2811,13 +2835,13 @@ export function resolveAuthorName(row) {
     (cardId !== '' && AUTHOR_PERSON_REF_PATTERN.test(cardId) ? indexRowOfPrId(cardId) : null) ||
     (personId !== '' && AUTHOR_PERSON_REF_PATTERN.test(personId) ? indexRowOfPrId(personId) : null)
   if (indexed) {
-    const indexedName = personDisplayName(indexed)
+    const indexedName = preferredPersonName(indexed)
     if (indexedName) return indexedName
   }
-  /* ② 既有链（本地镜像；一字未改）。 */
+  /* ② 既有链（本地镜像；**取名同经「通称优先」单点** `preferredPersonName`）。 */
   if (personId) {
     const person = personById(personId)
-    const derived = person ? personDisplayName(person) : ''
+    const derived = person ? preferredPersonName(person) : ''
     if (derived) return derived
   }
   const legacy = row ? row.author : ''
