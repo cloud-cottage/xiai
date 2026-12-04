@@ -262,6 +262,91 @@ export function sortFacesForDisplay(faces) {
   return (Array.isArray(faces) ? faces.slice() : []).sort(compareFaceDisplayOrder)
 }
 
+/* ============================================================================
+
+   **快照代视图模型索引（O(N²) 装配消除｜2026-12-04）**
+   ----------------------------------------------------------------------------
+   缺陷（CPU profile 定位到函数）：`listSeals()` 的逐印 `.map` 里，每枚印章都要
+   `listFacesOf` → `listFaceRows().filter(全量面)`、`listImageRows().filter(全量图)`，
+   而 `faceViewModel` 每个印面又 `listImageRows().find(全量图)` ＋
+   `listSealRows().find(全量章)` ⇒ 规模 **6,034 章 × 15,383 面 × 15,445 图** 时
+   单次装配 **186,259,352 次元素访问**、主线程同步阻塞 3.5 s 量级
+   （`/seal/AAAAX` 快照落定后的那次重渲染；同一次水合 `/` 只有 276 ms）。
+
+   口径（逐条）：
+     · **同一快照代内预建**：`Map<stamp_id, 面行[]>` / `Map<stamp_id, 影像行[]>` /
+       `Map<影像 id, 影像行>` / `Map<面 id, 面行>` / `Map<章 id 串, 章行>` —— 只装**原始行**，
+       **不缓存视图模型**（视图模型仍每次新造 ⇒ 调用方拿到的仍是新对象 / 新数组，
+       就地改写的语义与改前逐字相同）；
+     · **失效＝既有读缓存同一把尺**：三个底层行数组的**身份**变化（＝写入代数
+       `storageGeneration()` / 云快照换代，见 `data/db.js::readCollection` 的失效判据）
+       ⇒ 整份索引重建；**不新增任何其它失效时机、不建第二套全局可变缓存**；
+     · **先到先得**：`find` 语义是「第一条命中」⇒ 写 Map 时用 `has` 挡掉后到的同键行；
+     · **`NaN` 键跳过**：`===` 永不命中 NaN，而 Map 的 `SameValueZero` 会命中
+       ⇒ 建索引时跳过 NaN 键，保证「改前查不到」的仍是查不到；
+     · **对外零变化**：`listSeals` / `getSealById` / `listFacesOf` / `faceViewModel` /
+       `getFaceById` 的返回值逐字段与改前相等（套件 `tests/seal-vm-*.mjs` 钉住）。
+   ============================================================================ */
+
+/** 索引缓存（**本层内聚**）：三个底层行数组身份任一变化 ⇒ 整份重建。 */
+let sealVmIndexCache = { sealRows: null, faceRows: null, imageRows: null, index: null }
+
+/** 取当前快照代的视图模型索引（读缓存范式：身份没变就复用，变了就重建一次）。 */
+function sealVmIndex() {
+  const sealRows = listSealRows()
+  const faceRows = listFaceRows()
+  const imageRows = listImageRows()
+  const cached = sealVmIndexCache
+  if (cached.sealRows === sealRows && cached.faceRows === faceRows && cached.imageRows === imageRows) {
+    return cached.index
+  }
+
+  /* 面行归章：键＝改前 `listFacesOf` 的同一谓词 `(row.sealId || row.stamp_id)`。 */
+  const facesBySeal = new Map()
+  faceRows.forEach((row) => {
+    const key = row.sealId || row.stamp_id
+    if (key !== key) return /* NaN ⇒ `===` 永不命中（见上方口径） */
+    const bucket = facesBySeal.get(key)
+    if (bucket) bucket.push(row)
+    else facesBySeal.set(key, [row])
+  })
+
+  /* 影像行归章（键＝改前 `listImageRows().filter(img => img.stamp_id === row.stamp_id)`）
+     ＋ 影像按 id 取（键＝改前 `images.find(img => img.id === id)`，**先到先得**）。 */
+  const imagesByStamp = new Map()
+  const imageById = new Map()
+  imageRows.forEach((row) => {
+    const stamp = row.stamp_id
+    if (stamp === stamp) {
+      const bucket = imagesByStamp.get(stamp)
+      if (bucket) bucket.push(row)
+      else imagesByStamp.set(stamp, [row])
+    }
+    const id = row.id
+    if (id === id && !imageById.has(id)) imageById.set(id, row)
+  })
+
+  /* 面行按 id 取（改前 `listFaceRows().find(item => item.id === faceId)`，**先到先得**）。 */
+  const faceById = new Map()
+  faceRows.forEach((row) => {
+    const id = row.id
+    if (id === id && !faceById.has(id)) faceById.set(id, row)
+  })
+
+  /* 章行按 id 串取（改前 `faceViewModel` 里的
+     `listSealRows().find(item => String(item.stamp_id || item.id || '') === sealId)`，
+     **先到先得**；键恒为字符串 ⇒ 非字符串入参与改前同样取不到）。 */
+  const sealByStringId = new Map()
+  sealRows.forEach((row) => {
+    const key = String(row.stamp_id || row.id || '')
+    if (!sealByStringId.has(key)) sealByStringId.set(key, row)
+  })
+
+  const index = { facesBySeal, imagesByStamp, imageById, faceById, sealByStringId }
+  sealVmIndexCache = { sealRows, faceRows, imageRows, index }
+  return index
+}
+
 /* -------------------------------- 印面 -------------------------------- */
 
 /**
@@ -277,15 +362,16 @@ export function sortFacesForDisplay(faces) {
  *   - `material`（材质）**不在本视图模型上做回落**（R-32 起它是**印章级**属性）：
  *     印面行上的 `material` 是历史遗留值，如实回读，印章级读值见印章视图模型 / `fixedAttributesOf`。
  */
-export function faceViewModel(row) {
-  const images = listImageRows()
-  const byId = (id) => images.find((img) => img.id === id) || null
+/* **单章 / 单面装配的内部口**：按调用方给的快照代索引装配（`listSeals` / `listFacesOf`
+   一次取索引、逐面复用 ⇒ 不再每面重读全量行）。对外单参入口见下方 `faceViewModel`。 */
+function faceViewModelWith(row, idx) {
+  /* 影像 / 章行解析改走**同一快照代索引**：改前每面一次 `listImageRows().find(全量图)`
+     ＋ `listSealRows().find(全量章)`（＝ O(面 × (图 + 章))）。 */
+  const byId = (id) => idx.imageById.get(id) || null
   const sealId = row.sealId || row.stamp_id || ''
   const edgeIds = Array.isArray(row.edge_image_ids) ? row.edge_image_ids.map((id) => String(id)) : []
   const edgeImages = edgeIds.map(byId).filter(Boolean)
-  const sealRow = sealId
-    ? listSealRows().find((item) => String(item.stamp_id || item.id || '') === sealId) || null
-    : null
+  const sealRow = sealId ? idx.sealByStringId.get(sealId) || null : null
   return {
     ...row,
     id: row.id, // 规范字段：印面主键
@@ -310,21 +396,32 @@ export function faceViewModel(row) {
   }
 }
 
+/** 对外单参入口（**签名与返回值一字未改**）：内部按当前快照代取索引后再装配。 */
+export function faceViewModel(row) {
+  return faceViewModelWith(row, sealVmIndex())
+}
+
+/** 按**给定索引**取某章印面（`listSeals` 内部口：一次索引、逐章复用）。 */
+function listFacesOfIndexed(sealId, idx) {
+  const rows = idx.facesBySeal.get(sealId)
+  return sortFacesForDisplay(rows && rows.length ? rows.map((row) => faceViewModelWith(row, idx)) : [])
+}
+
 /**
  * 某印章的全部印面 —— **顯示次序的唯一定序點**（裁定件 §四）：`base face` 最先 ⇒ 其餘按
  * `face_no` 升序。全部讀面（詳情頁面塊 / 卡片 / 導出）都經本函數 ⇒ 不得到各處再排一遍。
+ *
+ * **O(N²) 消除（2026-12-04）**：改前每章一次 `listFaceRows().filter(全量面)`；
+ * 改后查同一快照代预建的 `Map<stamp_id, 面行[]>`（**返回值仍是每次新数组 + 每次新对象**）。
  */
 export function listFacesOf(sealId) {
-  return sortFacesForDisplay(
-    listFaceRows()
-      .filter((row) => (row.sealId || row.stamp_id) === sealId)
-      .map(faceViewModel)
-  )
+  return listFacesOfIndexed(sealId, sealVmIndex())
 }
 
 export function getFaceById(faceId) {
-  const row = listFaceRows().find((item) => item.id === faceId)
-  return row ? faceViewModel(row) : null
+  const idx = sealVmIndex()
+  const row = idx.faceById.get(faceId) || null
+  return row ? faceViewModelWith(row, idx) : null
 }
 
 /**
@@ -450,6 +547,107 @@ export function wholeSealImagesOf(faces, images) {
 }
 
 /**
+ * **单章装配（单点）**：把一行印章行与它的印面、影像组装成 `listSeals` 的一条产物
+ * （`{ view, rowDynasty, faceContents, faceStyles, faceClasses, authorPersonIds, authorDisplay }`）。
+ *
+ * 为什么单独成函数：`listSeals()`（全量）与 `getSealById()`（**只装配命中的一章**）必须走
+ * **同一份装配体** ⇒ 两条路的产出逐字段相等（`getSealById` 改前是 `listSeals().find()`，
+ * 为拿一章把全部 6,034 章都装配一遍）。
+ *
+ * `idx` ＝ 当前快照代索引（见上方 `sealVmIndex`）：面 / 图都按 `stamp_id` 预分桶，
+ * 本函数内**零全量 `filter` / `find`**。
+ *
+ * @param {object} row 印章行（`listSealRows()` 的元素）
+ * @param {object} idx 快照代索引
+ * @returns {object} `listSeals` 的一条产物
+ */
+function sealViewItem(row, idx) {
+  const faces = listFacesOfIndexed(row.stamp_id, idx)
+  const primary = primaryFaceIn(faces) || faces[0] || null
+  const edges = faces.filter((face) => face.kind === FACE_KIND.EDGE)
+  const edgeImages = edges.reduce((acc, face) => acc.concat(face.edgeImages), [])
+  /* 本章影像行（`xiai_images`）—— 整枚印章圖 與影像讀數共用同一份集合（**只讀一次**）。
+     改前这里是 `listImageRows().filter(全量图)`（＝ O(章 × 图)）；改后查同一快照代预建的
+     `Map<stamp_id, 影像行[]>` 并 **`.slice()` 出新数组** —— `view.images` 与改前同为
+     **每次新数组**（调用方就地改写不得污染索引）。 */
+  const stampImageRows = idx.imagesByStamp.get(row.stamp_id)
+  const stampImages = stampImageRows ? stampImageRows.slice() : []
+  const resolved = {}
+  MARKABLE_KEYS.forEach((key) => {
+    resolved[key] = markableValue(primary, row, key)
+  })
+  /* 聚合判据（R-34）：逐印面取**读值**（视图模型上的 `seal_type` / `face_style` 已是读值，
+     印面行为空时已回落印章行镜像）。边款（kind = EDGE）是「特殊印面」，同样参与聚合。 */
+  const faceContents = faces
+    .map((face) => (face.seal_type === undefined || face.seal_type === null ? '' : String(face.seal_type)))
+    .filter(Boolean)
+  const faceStyles = faces
+    .map((face) => (face.face_style === undefined || face.face_style === null ? '' : String(face.face_style)))
+    .filter(Boolean)
+  /* 【大類】聚合判据：逐印面取**读值**（无回落 ⇒ 印面行原值），任一命中即命中（R-34 同口径）。 */
+  const faceClasses = faces
+    .map((face) => (face.seal_class === undefined || face.seal_class === null ? '' : String(face.seal_class)))
+    .filter(Boolean)
+  /* **作者显示名（§3.54.9｜单点派生；本单对齐详情页口径）**：主印面在场 ⇒ 走与详情页
+     **同一口径** `corrections.resolveAuthorDisplayName`（已采纳勘误合成 → 数据层单点
+     `resolveAuthorName`），本服务不另写第二套名表；改前的两条读值**逐字保留**：
+       · `resolved.author` ＝「面值 → 印章行镜像」的既有回落（面行空时用印章行旧值）
+         ⇒ 此时**浅拷贝**盖到主印面上（**不改原行**）；面行自己有值 ⇒ 原样传原行；
+       · 无主印面（0 面 / 认不出）⇒ 与改前同形调用数据层单点（引用位恒空串）。 */
+  const authorFace = primary
+    ? primary.author
+      ? primary
+      : { ...primary, author: resolved.author }
+    : null
+  const authorDisplay = authorFace
+    ? resolveAuthorDisplayName(authorFace)
+    : resolveAuthorName({ author: resolved.author, author_person_id: '' })
+  return {
+    view: {
+      ...row,
+      id: row.stamp_id, // §4.1.1 规范字段名（印章主键）
+      name: row.seal_name, // 兼容别名（＝印文 `seal_name`；「印章名称」概念已删，可空）
+      category: row.seal_type, // §4.1.1 规范字段名（分类＝印面内容）
+      /* 印章级固定属性【形制】（R-22）：**如实读**；既有行没有该字段 ⇒ **空串**
+         （**不得**回落成任何默认文字 / 编造值，展示层的「未设置」由 UI 决定）。 */
+      shape: typeof row.shape === 'string' ? row.shape : '',
+      /* 印章级固定属性【材质】（R-32）：真源＝印章行；空 ⇒ 回落主印面旧值；仍空 ⇒ 空串。 */
+      material: sealMaterialValue(row, faces),
+      /* 【印面风格】（R-31）：主印面读值，**无回落**（旧行 ⇒ 空串）。 */
+      face_style: primary ? faceStyleValue(primary) : '',
+      faces, // 印面集合（印章 1 对 N 印面）
+      faceCount: faces.length,
+      faceImage: (primary && primary.faceImage) || null,
+      edgeFaces: edges,
+      edgeImages,
+      hasEdge: edges.length > 0,
+      images: stampImages,
+      /* **整枚印章圖（裁定件 §三）**：`stamp_id` 指向本章、且未被任何面行引用的影像行
+         ⇒ 詳情頁在**所有面塊之後**單獨成區（無此圖 ⇒ 該區塊不渲染）。 */
+      wholeSealImages: wholeSealImagesOf(faces, stampImages),
+      /* **作者显示名（单点派生）**：供文本导出等按印章取名（**同一单点**，不另写名表）。 */
+      author_display: authorDisplay,
+      /* **作者引用型（person-model §4.1）**：印章行**不落引用副本**（P1-2）⇒ 印章视图模型的
+         `author_person_id` 一律取**主印面的印面级引用**（单点派生，**不是**印章行自带值）——
+         卡片 / 详情经单点取名（`resolveAuthorDisplayName(seal)`）因此不再依赖印章行上的引用。 */
+      author_person_id: (primary && primary.author_person_id) || '',
+      ...resolved
+    },
+    /* 判定用的**印章行原值**（不落进视图模型）：R-34 明文「dynasty 仍按印章行判」。 */
+    rowDynasty: String(row.dynasty || ''),
+    faceContents,
+    faceStyles,
+    faceClasses,
+    /* **搜索面扩展（§3.54.9）**：该印章的印人引用键集合（印面级 `author_person_id`）
+       ＋ 作者显示名（**单点派生** `resolveAuthorName`，与卡片 / 导出 / 文本导出同链）。 */
+    authorPersonIds: faces
+      .map((face) => String((face && face.author_person_id) || ''))
+      .filter(Boolean),
+    authorDisplay: authorDisplay
+  }
+}
+
+/**
  * 将印章行与印面、影像组装为页面视图模型，并按筛选条件过滤。
  *
  * **R-34（2026-09-20｜按印面聚合筛）**：参数名逐字＝`{ dynasty, content, style, keyword }`。
@@ -484,88 +682,9 @@ export function listSeals({ dynasty = '', content = '', style = '', sealClass = 
       )
     : null
 
+  const idx = sealVmIndex()
   return listSealRows()
-    .map((row) => {
-      const faces = listFacesOf(row.stamp_id)
-      const primary = primaryFaceIn(faces) || faces[0] || null
-      const edges = faces.filter((face) => face.kind === FACE_KIND.EDGE)
-      const edgeImages = edges.reduce((acc, face) => acc.concat(face.edgeImages), [])
-      /* 本章影像行（`xiai_images`）—— 整枚印章圖 與影像讀數共用同一份集合（**只讀一次**）。 */
-      const stampImages = listImageRows().filter((img) => img.stamp_id === row.stamp_id)
-      const resolved = {}
-      MARKABLE_KEYS.forEach((key) => {
-        resolved[key] = markableValue(primary, row, key)
-      })
-      /* 聚合判据（R-34）：逐印面取**读值**（视图模型上的 `seal_type` / `face_style` 已是读值，
-         印面行为空时已回落印章行镜像）。边款（kind = EDGE）是「特殊印面」，同样参与聚合。 */
-      const faceContents = faces
-        .map((face) => (face.seal_type === undefined || face.seal_type === null ? '' : String(face.seal_type)))
-        .filter(Boolean)
-      const faceStyles = faces
-        .map((face) => (face.face_style === undefined || face.face_style === null ? '' : String(face.face_style)))
-        .filter(Boolean)
-      /* 【大類】聚合判据：逐印面取**读值**（无回落 ⇒ 印面行原值），任一命中即命中（R-34 同口径）。 */
-      const faceClasses = faces
-        .map((face) => (face.seal_class === undefined || face.seal_class === null ? '' : String(face.seal_class)))
-        .filter(Boolean)
-      /* **作者显示名（§3.54.9｜单点派生；本单对齐详情页口径）**：主印面在场 ⇒ 走与详情页
-         **同一口径** `corrections.resolveAuthorDisplayName`（已采纳勘误合成 → 数据层单点
-         `resolveAuthorName`），本服务不另写第二套名表；改前的两条读值**逐字保留**：
-           · `resolved.author` ＝「面值 → 印章行镜像」的既有回落（面行空时用印章行旧值）
-             ⇒ 此时**浅拷贝**盖到主印面上（**不改原行**）；面行自己有值 ⇒ 原样传原行；
-           · 无主印面（0 面 / 认不出）⇒ 与改前同形调用数据层单点（引用位恒空串）。 */
-      const authorFace = primary
-        ? primary.author
-          ? primary
-          : { ...primary, author: resolved.author }
-        : null
-      const authorDisplay = authorFace
-        ? resolveAuthorDisplayName(authorFace)
-        : resolveAuthorName({ author: resolved.author, author_person_id: '' })
-      return {
-        view: {
-          ...row,
-          id: row.stamp_id, // §4.1.1 规范字段名（印章主键）
-          name: row.seal_name, // 兼容别名（＝印文 `seal_name`；「印章名称」概念已删，可空）
-          category: row.seal_type, // §4.1.1 规范字段名（分类＝印面内容）
-          /* 印章级固定属性【形制】（R-22）：**如实读**；既有行没有该字段 ⇒ **空串**
-             （**不得**回落成任何默认文字 / 编造值，展示层的「未设置」由 UI 决定）。 */
-          shape: typeof row.shape === 'string' ? row.shape : '',
-          /* 印章级固定属性【材质】（R-32）：真源＝印章行；空 ⇒ 回落主印面旧值；仍空 ⇒ 空串。 */
-          material: sealMaterialValue(row, faces),
-          /* 【印面风格】（R-31）：主印面读值，**无回落**（旧行 ⇒ 空串）。 */
-          face_style: primary ? faceStyleValue(primary) : '',
-          faces, // 印面集合（印章 1 对 N 印面）
-          faceCount: faces.length,
-          faceImage: (primary && primary.faceImage) || null,
-          edgeFaces: edges,
-          edgeImages,
-          hasEdge: edges.length > 0,
-          images: stampImages,
-          /* **整枚印章圖（裁定件 §三）**：`stamp_id` 指向本章、且未被任何面行引用的影像行
-             ⇒ 詳情頁在**所有面塊之後**單獨成區（無此圖 ⇒ 該區塊不渲染）。 */
-          wholeSealImages: wholeSealImagesOf(faces, stampImages),
-          /* **作者显示名（单点派生）**：供文本导出等按印章取名（**同一单点**，不另写名表）。 */
-          author_display: authorDisplay,
-          /* **作者引用型（person-model §4.1）**：印章行**不落引用副本**（P1-2）⇒ 印章视图模型的
-             `author_person_id` 一律取**主印面的印面级引用**（单点派生，**不是**印章行自带值）——
-             卡片 / 详情经单点取名（`resolveAuthorDisplayName(seal)`）因此不再依赖印章行上的引用。 */
-          author_person_id: (primary && primary.author_person_id) || '',
-          ...resolved
-        },
-        /* 判定用的**印章行原值**（不落进视图模型）：R-34 明文「dynasty 仍按印章行判」。 */
-        rowDynasty: String(row.dynasty || ''),
-        faceContents,
-        faceStyles,
-        faceClasses,
-        /* **搜索面扩展（§3.54.9）**：该印章的印人引用键集合（印面级 `author_person_id`）
-           ＋ 作者显示名（**单点派生** `resolveAuthorName`，与卡片 / 导出 / 文本导出同链）。 */
-        authorPersonIds: faces
-          .map((face) => String((face && face.author_person_id) || ''))
-          .filter(Boolean),
-        authorDisplay: authorDisplay
-      }
-    })
+    .map((row) => sealViewItem(row, idx))
     .filter((item) => (dynasty ? item.rowDynasty === dynasty : true))
     .filter((item) => (wantContent ? item.faceContents.includes(wantContent) : true))
     .filter((item) => (wantStyle ? item.faceStyles.includes(wantStyle) : true))
@@ -592,8 +711,24 @@ export function listSeals({ dynasty = '', content = '', style = '', sealClass = 
     .map((item) => item.view)
 }
 
+/**
+ * 按印章编号取**单章**视图模型（查无 ⇒ `null`）。
+ *
+ * **O(N²) 消除（2026-12-04）**：改前 `listSeals().find(...)` —— 为拿一章把全部印章
+ * （含逐章逐面逐图装配）都跑一遍（同规模夹具实测 **1,269 ms / 次**；`/seal/AAAAX`
+ * 快照落定后的那次重渲染 3.5 s 量级就是它）。改后：
+ *   · `listSealRows().find()` 只找行（O(章)、**零装配**）；
+ *   · `sealViewItem` **只装配命中那一章**（其面、其图，走同一快照代索引）。
+ * 产出与改前 `listSeals().find()` **逐字段相等** —— 两条路共用同一装配体 `sealViewItem`
+ * （套件 `tests/seal-get-by-id-equivalence.mjs` 钉住）。
+ *
+ * @param {string} stampId 印章编号（＝ `stamp_id` 严格相等；查无 / 无行 ⇒ `null`）
+ * @returns {object|null} 印章视图模型
+ */
 export function getSealById(stampId) {
-  return listSeals().find((seal) => seal.stamp_id === stampId) || null
+  const row = listSealRows().find((item) => item.stamp_id === stampId)
+  if (!row) return null
+  return sealViewItem(row, sealVmIndex()).view
 }
 
 /**

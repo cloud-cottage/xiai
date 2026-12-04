@@ -32,6 +32,11 @@ import { useEscToClose } from '../utils/useEscToClose.js'
 /* 受控诊断面（`?diag=1`）：读 / 写形态字符串的唯一判据（与 `MyCorrectionsView` 同一真源；
    同文件的直接引用先例见 `MyCorrectionsView.vue` 的 `isLocalImportFace`）。 */
 import { diagFaceMode } from '../data/writeFaceMode.js'
+/* 【作者】选人控件的**回显名**（本单）：数据层单点 `preferredPersonName`（通称 `renowned_name`
+   trim 非空 ⇒ 用它，否则回落 `personDisplayName` 现名）—— 只喂给 `PersonPicker` 的**可选** prop
+   `displayNameOf`（缺省 `null` ⇒ 其余调用点逐字不变）；**选项名单仍走 `persons.personName`**
+   （现名，名单面不是作者展示面，一字不改）。 */
+import { preferredPersonName } from '../data/db.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -4916,13 +4921,17 @@ async function onImageBookChange(imageId, event) {
                  `persons.personName`；`form.author` 只承载所选印人 id ⇒ 提交值口径零改动。
                  **单条勘误（锁定模式）走同一支**：字段可见性由 `correctionFieldVisible` 收敛，
                  只要 `correctionLockedField === 'author'`，本弹窗渲染的就是这个选择器。
-                 无命中 ⇒ 出「提交印人提案」引导（不静默、不放行自由文本）。 -->
+                 无命中 ⇒ 出「提交印人提案」引导（不静默、不放行自由文本）。
+                 **回显名（本单）**：`:display-name-of="preferredPersonName"` 只改**触发器回显**
+                 （通称优先 ⇒ 上屏 `陳巨來`），**选项名单仍走 `persons.personName`（现名）**；
+                 该 prop 是 `PersonPicker` 的**可选** prop（缺省关）⇒ 其余调用点逐字不变。 -->
             <template v-else-if="item.key === 'author'">
               <PersonPicker
                 id="cr-author"
                 v-model="form[item.key]"
                 :persons="authorPersons"
                 :person-name="persons.personName"
+                :display-name-of="preferredPersonName"
                 label="作者"
                 data-author-picker="correction"
                 @filter="onCorrectionAuthorFilter"

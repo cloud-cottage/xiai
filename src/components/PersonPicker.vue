@@ -10,6 +10,8 @@
  * 契约：
  *   props   `modelValue` 所选印人 id（字符串）｜`persons` 印人行数组
  *           `personName(row)` 显示名函数（缺省走本组件内置兜底链，与数据层派生同源）
+ *           `displayNameOf(row)` **可选回显名函数（默认关＝`null`）**：只作用于**当前选中态
+ *           触发器**（`.pp__name`），**选项列表恒走 `personName` 现名链**（名单面零改动）
  *           `label` 缺省「作者」｜`placeholder` 缺省「按姓名 / 字號 / 別名搜尋」
  *   emits   `update:modelValue`（点选 ⇒ id；**清除 ⇒ 空串**）
  *           `picked`（点选 ⇒ **整行**；清除不发此事件）
@@ -55,6 +57,13 @@ const props = defineProps({
   persons: { type: Array, default: () => [] },
   /** 显示名函数（服务层 `personName`）；缺省走本组件兜底链。 */
   personName: { type: Function, default: null },
+  /**
+   * **触发器回显名函数（可选，默认关）**：给了 ⇒ 当前选中态 `.pp__name` 改用它算回显
+   * （作者字段传数据层单点 `preferredPersonName`：通称 `renowned_name` 优先、否则现名）；
+   * 缺省 `null` ⇒ `echoNameOf` 与 `nameOf` 逐字同值 ⇒ **现有调用点行为零变化**。
+   * **只影响回显**：选项列表（`.pp__option-name`）恒走 `nameOf` 现名链 —— 名单面不是作者展示面。
+   */
+  displayNameOf: { type: Function, default: null },
   /** 字段标签。 */
   label: { type: String, default: '作者' },
   /** 未选时的占位文案。 */
@@ -100,6 +109,29 @@ function artOf(row) {
 function periodOf(row) {
   if (!row || typeof row !== 'object') return ''
   return periodLabel(row.mature_year || row.birth_year)
+}
+
+/**
+ * **触发器回显名**（当前选中态 `.pp__name` 唯一取值点）：`displayNameOf` 在场且给出非空串
+ * ⇒ 用它（作者字段 ⇒ 通称优先名）；否则 / 缺省 `null` ⇒ 回落 `nameOf`（现名链）。
+ * **默认关**：未传该 prop 时本函数与 `nameOf` 逐字同值 ⇒ 现有调用点零行为变化。
+ */
+function echoNameOf(row) {
+  if (typeof props.displayNameOf === 'function') {
+    const value = props.displayNameOf(row)
+    if (value !== null && value !== undefined && String(value) !== '') return String(value)
+  }
+  return nameOf(row)
+}
+
+/**
+ * 字号片是否上屏：非空且**既不等于回显名、也不等于现名**（通称回显时不得把现名当字号再印一遍）。
+ * prop 未传时 `echoNameOf === nameOf` ⇒ 与改前的 `artOf !== nameOf` 判据逐字同值。
+ */
+function artVisibleOf(row) {
+  const art = artOf(row)
+  if (!art) return false
+  return art !== echoNameOf(row) && art !== nameOf(row)
 }
 
 /* ------------------------------ 当前选中态 ------------------------------ */
@@ -319,7 +351,7 @@ defineExpose({ open, query, groups, activeIndex })
 
 <template>
   <div class="pp" data-person-picker>
-    <!-- 当前选中态：姓名 ＋ 字号（有则）＋ 清除；未选 ⇒ placeholder。 -->
+    <!-- 当前选中态：姓名（回显名 `echoNameOf`：传了 `displayNameOf` 才走通称优先）＋ 字号（有则）＋ 清除；未选 ⇒ placeholder。 -->
     <span class="pp__label">{{ label }}</span>
     <div class="pp__control">
       <button
@@ -331,8 +363,8 @@ defineExpose({ open, query, groups, activeIndex })
         @click="togglePicker"
       >
         <span v-if="selectedRow" class="pp__value">
-          <span class="pp__name">{{ nameOf(selectedRow) }}</span>
-          <span v-if="artOf(selectedRow) && artOf(selectedRow) !== nameOf(selectedRow)" class="pp__art">{{ artOf(selectedRow) }}</span>
+          <span class="pp__name">{{ echoNameOf(selectedRow) }}</span>
+          <span v-if="artVisibleOf(selectedRow)" class="pp__art">{{ artOf(selectedRow) }}</span>
           <span v-if="periodOf(selectedRow)" class="pp__dynasty">{{ periodOf(selectedRow) }}</span>
         </span>
         <span v-else class="pp__placeholder">{{ placeholder }}</span>
