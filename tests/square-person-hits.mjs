@@ -14,7 +14,7 @@
  * 的 preview 实测与截图管**线上真数据**。
  *
  * 断言（四条 ＋ 三条附加）：
- *   A 关键词命中 ⇒ `data-square-person-hits` **恰 1 处**、条目数 = min(3, 索引命中数)、
+ *   A 关键词命中 ⇒ `data-square-person-hits` **恰 1 处**、条目数 = 索引命中数（**全量**，不截 3 位）、
  *     每条 `data-square-person-hit="<code>"` ＋ `data-square-person-hit-link` 且 href 正确；
  *   B 命中项数值与索引一致（条数、姓名 / 生卒 / 派生分期标签逐条对拍 `searchPersons`）；
  *   C 关键词为空 ⇒ 三个钩子 **DOM 0**（`/` 无 `q`）；
@@ -35,6 +35,7 @@
  * 用法：node tests/square-person-hits.mjs
  */
 
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -349,7 +350,7 @@ try {
     `[A] 原始锚点标记 => ${(htmlHit.match(/<a[^>]*data-square-person-hit-link[^>]*>/) || ['(未匹配)'])[0]}`
   )
   check('容器钩子恰 1 处', hit.containers === 1, `count=${hit.containers}`)
-  check('条目钩子数 = min(3, 索引命中数)', hit.items === Math.min(3, expectedRows.length), `items=${hit.items}`)
+  check('条目钩子数 = 索引命中数（**全量列出**，不再截前 3 位）', hit.items === expectedRows.length, `items=${hit.items}`)
   check('链接钩子数 = 条目数', hit.links === hit.items, `links=${hit.links}`)
   check('href 逐条 = /persons/<code>', hit.hrefs.every((href, i) => href === `/persons/${hit.codes[i]}`), JSON.stringify(hit.hrefs))
   /* 空命中时 `expectedRows[i]` 为 undefined ⇒ 不得让 `every` 抛 TypeError 把套件打成
@@ -357,7 +358,7 @@ try {
   check('条目 code 与索引行 code 一致', hit.codes.every((code, i) => expectedRows[i] !== undefined && code === expectedRows[i].code), JSON.stringify(hit.codes))
   /* 标签对拍：`姓名（生卒 · 分期）`，缺值整段省略 —— 分期由 `periodLabel(mature_year || birth_year)`
      派生（S4-D：原「朝代」位 `row.dynasty` 退场；行上无 `dynasty` 键也照常工作）。 */
-  const expectedLabels = expectedRows.slice(0, 3).map((row) => {
+  const expectedLabels = expectedRows.map((row) => {
     const name = personsMod.personName(row) || ''
     const birth = row.birth_year === null || row.birth_year === undefined ? '' : String(row.birth_year)
     const death = row.death_year === null || row.death_year === undefined ? '' : String(row.death_year)
@@ -373,8 +374,11 @@ try {
     `标签集=${JSON.stringify(expectedLabels)}`
   )
   check(
-    '标题含 `印人` 与 `共 N 位`',
-    /印人/.test(hit.text) && new RegExp(`共\\s*${expectedRows.length}\\s*位`).test(hit.text),
+    '标题只余 `印人`；命中条文本不含「共 N 位」/「查看全部」（计数文案已退场）',
+    /印人/.test(hit.text) &&
+      !/查看全部/.test(hit.text) &&
+      !/共\s*\d+\s*位/.test(hit.text) &&
+      !/data-square-person-hit-more/.test(htmlHit),
     hit.text.slice(0, 60)
   )
 
@@ -492,7 +496,70 @@ try {
   /* 印章结果面不受影响：空态 / 网格照常渲染（不因印人面失败而白屏）。 */
   check('印章结果面仍在渲染', /square__grid|empty-note|square__more|filter-bar/.test(htmlFail), '页面骨架在场')
 
-  /* ---------------- 收尾：恢复正常索引，供复跑 ---------------- */
+  /* ---------------- 收尾：恢复正常索引（E 组把索引打成失败态，I 组要它就绪） ---------------- */
+  injectIndexOk()
+  await personCards.loadPersonIndex({ force: true })
+
+  /* ---------------- I：全量列出（10 条命中）—— 不截 3 位、零「查看全部」、容器可换行 ----------
+     本单（广场印人命中条显示全部）的正例：改前 `PERSON_HIT_LIMIT = 3` ⇒ 这里只会出 3 条，
+     且 >3 位时标题挂「共 10 位，查看全部」链 `/persons`。断言必须两条同时翻红才算守住。 */
+  console.log('\n[I] 10 条命中 ⇒ 条目恰 10、命中条零「查看全部」/「共 N 位」、容器可换行不溢出')
+  const PAN_ROWS = Array.from({ length: 10 }, (_, index) => {
+    const n = index + 1
+    const code = `PR9100000${String(n).padStart(2, '0')}`
+    return {
+      id: code,
+      code,
+      family_name: '潘',
+      given_name: `印${n}`,
+      name_full: `潘印${n}`,
+      birth_year: 1900 + n,
+      death_year: 1970 + n,
+      dynasty: '清',
+      courtesy_name: '',
+      art_name: '',
+      zhaihao: '',
+      cbdb_id: '',
+      biehao_text: ''
+    }
+  })
+  storage.writeKey('persons', PAN_ROWS)
+  check('名册已换成 10 条潘姓行', personsMod.listPersons().length === 10, `length=${personsMod.listPersons().length}`)
+  const panRows = personSearch.searchPersons(personSearch.buildPersonIndex(personsMod.listPersons()), '潘')
+  check('索引侧命中 = 10（否则本组无从断言）', panRows.length === 10, `索引命中=${panRows.length}`)
+
+  const htmlPan = await renderAt(`/?q=${encodeURIComponent('潘')}`)
+  const pan = probe(htmlPan)
+  readings.push(`[I] q=潘 => 容器=${pan.containers} 条目=${pan.items} 链接=${pan.links}`)
+  readings.push(`[I] 命中条文本 => ${pan.text}`)
+  check('容器钩子恰 1 处', pan.containers === 1, `count=${pan.containers}`)
+  check('条目恰 10（**全量列出**，不再截前 3 位）', pan.items === 10, `items=${pan.items}`)
+  check('链接钩子 = 条目数 = 10', pan.links === 10, `links=${pan.links}`)
+  check(
+    '10 条 code 与索引行逐条一致',
+    JSON.stringify(pan.codes) === JSON.stringify(panRows.map((row) => row.code)),
+    JSON.stringify(pan.codes)
+  )
+  check(
+    '命中条文本含 `印人`、**不含**「查看全部」与「共 N 位」',
+    /印人/.test(pan.text) && !/查看全部/.test(pan.text) && !/共\s*\d+\s*位/.test(pan.text),
+    pan.text.slice(0, 160)
+  )
+  check('全文无 `data-square-person-hit-more`（该排版连同钩子已注销）', !/data-square-person-hit-more/.test(htmlPan), '无 more 钩子')
+  /* 布局前提（SSR 无布局引擎 ⇒ 判 SFC 源码 CSS）：列表可换行 ＋ 条目可收缩 ⇒ 十几条不横向溢出；
+     溢出**数值**由 preview / 真云端浏览器实测另记（`scrollWidth` vs `clientWidth`）。 */
+  const sfcSource = fs.readFileSync(path.join(ROOT, 'src/views/SquareView.vue'), 'utf8')
+  const listRule = (sfcSource.match(/\.square__person-hits-list \{[\s\S]*?\}/) || [''])[0]
+  const itemRule = (sfcSource.match(/\.square__person-hits-item \{[\s\S]*?\}/) || [''])[0]
+  check(
+    '容器 CSS 可换行（`flex-wrap: wrap`）＋条目可收缩（`min-width: 0` / `max-width: 100%`）⇒ 不横向溢出',
+    /flex-wrap:\s*wrap/.test(listRule) && /min-width:\s*0/.test(itemRule) && /max-width:\s*100%/.test(itemRule),
+    `${listRule.replace(/\s+/g, ' ').trim()} | ${itemRule.replace(/\s+/g, ' ').trim()}`
+  )
+
+  /* 收尾：名册恢复种子行、索引回到空行假体（供复跑 / 后续断言）。 */
+  storage.writeKey('persons', SEED_ROWS)
+  check('名册已恢复种子行', personsMod.listPersons().length >= SEED_ROWS.length, `length=${personsMod.listPersons().length}`)
   injectIndexOk()
   await personCards.loadPersonIndex({ force: true })
 } catch (error) {

@@ -264,7 +264,7 @@ try {
   console.log('\n[② 命中条] 无 `dynasty` 行 ⇒ 标签 `姓名（生卒 · 分期）`、缺值整段省略')
   const kw = '巨來'
   const expectedRows = personSearch.searchPersons(personSearch.buildPersonIndex(personsMod.listPersons()), kw)
-  const expectedLabels = expectedRows.slice(0, 3).map((row) => {
+  const expectedLabels = expectedRows.map((row) => {
     const name = personsMod.personName(row) || ''
     const birth = row.birth_year === null || row.birth_year === undefined ? '' : String(row.birth_year)
     const death = row.death_year === null || row.death_year === undefined ? '' : String(row.death_year)
@@ -281,6 +281,11 @@ try {
   check('命中条容器恰 1 处', (htmlHit.match(/data-square-person-hits(?![-\w])/g) || []).length === 1)
   check('两条命中都渲染（条目恰 2 处）', (hitBlock.match(/data-square-person-hit(?![-\w])/g) || []).length === 2)
   check('标签与独立期望逐字一致', JSON.stringify(hitLabels) === JSON.stringify(expectedLabels), JSON.stringify(hitLabels))
+  check(
+    '命中条文本不含「共 N 位」/「查看全部」（计数与「查看全部」入口已随全量列出退场）',
+    !/查看全部/.test(hitBlock) && !/共\s*\d+\s*位/.test(hitBlock),
+    hitBlock.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+  )
   check(
     '标签字面：带年行 `陳巨來（1904–1984 · 清末）`、缺年行 `王巨來`（无空括号）',
     hitLabels.includes('陳巨來（1904–1984 · 清末）') && hitLabels.includes('王巨來'),

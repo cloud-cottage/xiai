@@ -79,13 +79,10 @@ const showImageToggle = computed(() => keyword.value !== '')
      詳情頁 `loadPersonDetail` 本就認九位號（`/persons/100000073` 實測可開）⇒ 不上屏死鏈。
    · 索引未就緒 / 載入失敗 ⇒ **靜默零渲染**（不報錯、不影響印章結果）；關鍵詞空 /
      無命中 ⇒ 同樣**零 DOM**（`v-if` 判據，不是 CSS 隱藏 / `disabled`）。
-   · 顯示面：`姓名（生卒 · 朝代）`，缺值整段省略（不留空括號 / 雙點）；最多 3 位，
-     超出 ⇒ 「共 N 位，查看全部」。鉤子：容器 `data-square-person-hits`、每條
+   · 顯示面：`姓名（生卒 · 分期）`，缺值整段省略（不留空括號 / 雙點）；**全量列出命中**
+     （不再截前 3 位、不再掛「共 N 位，查看全部」）。鉤子：容器 `data-square-person-hits`、每條
      `data-square-person-hit="<code>"`、鏈接 `data-square-person-hit-link`。
    ============================================================================ */
-/** 一條最多列 3 位；超出 ⇒ 「共 N 位，查看全部」。 */
-const PERSON_HIT_LIMIT = 3
-
 /** 單值取文本（`null` / `undefined` ⇒ `''`；其餘 trim）。 */
 function personHitText(value) {
   return value === null || value === undefined ? '' : String(value).trim()
@@ -150,17 +147,17 @@ const personHitRowsAll = computed(() => {
   }
 })
 
-/** 可上屏的命中（有編碼、有姓名；「共 N 位」計數取索引命中總數）。 */
+/** 可上屏的命中（有編碼、有姓名）。 */
 const personHitRows = computed(() =>
   personHitRowsAll.value.filter((row) => personHitCodeOf(row) && personHitNameOf(row))
 )
 
-/** 命中總數（與索引 `searchPersons` 長度同源）。 */
+/** 命中總數（與索引 `searchPersons` 長度同源）—— **只喂空態引導文案**，命中條不再上屏計數。 */
 const personHitCount = computed(() => personHitRowsAll.value.length)
 
-/** 上屏條目（最多 `PERSON_HIT_LIMIT` 位）。 */
+/** 上屏條目（**全量**：命中幾位就列幾位，不截斷）。 */
 const personHitItems = computed(() =>
-  personHitRows.value.slice(0, PERSON_HIT_LIMIT).map((row) => {
+  personHitRows.value.map((row) => {
     const name = personHitNameOf(row)
     const parts = [personHitLifeOf(row), personHitPeriodOf(row)].filter(Boolean)
     return {
@@ -169,9 +166,6 @@ const personHitItems = computed(() =>
     }
   })
 )
-
-/** 超出 3 位 ⇒ 「共 N 位，查看全部」入口。 */
-const personHitMore = computed(() => personHitCount.value > PERSON_HIT_LIMIT)
 
 /** 命中條渲染判據（關鍵詞空 / 無命中 / 索引未就緒 ⇒ `false` ⇒ **零 DOM**）。 */
 const showPersonHits = computed(() => personHitItems.value.length > 0)
@@ -862,20 +856,13 @@ async function confirmClearLocal() {
       @reset="resetFilter"
     />
 
-    <!-- **印人命中條（本單）**：位置 ＝ 篩選區下方、結果區上方（與兩者同 24px 節奏）。
+    <!-- **印人命中條**：位置 ＝ 篩選區下方、結果區上方（與兩者同 24px 節奏）。
          判據 `showPersonHits`（關鍵詞空 / 無命中 / 索引未就緒 ⇒ **零 DOM**，不是 CSS 隱藏）。
-         標題 `印人` ＋ 命中數 `共 N 位`；超出 3 位 ⇒ 「共 N 位，查看全部」鏈 `/persons`
-         （`PersonIndexView` 只讀 `route.query.propose`、**不支持 `q` 參數** ⇒ 不帶 `q`）。 -->
+         標題只餘 `印人` 二字；**命中全量列出**（不再截 3 位），計數與「查看全部」入口一併退場
+         （原 `/persons` 鏈因不支持 `q` 參數本就帶不走關鍵詞）。 -->
     <div v-if="showPersonHits" class="square__person-hits" data-square-person-hits>
       <p class="square__person-hits-head">
         <span class="square__person-hits-title">印人</span>
-        <router-link
-          v-if="personHitMore"
-          class="square__person-hits-more"
-          data-square-person-hit-more
-          to="/persons"
-        >共 {{ personHitCount }} 位，查看全部</router-link>
-        <span v-else class="square__person-hits-count">共 {{ personHitCount }} 位</span>
       </p>
       <ul class="square__person-hits-list">
         <li
@@ -1187,11 +1174,6 @@ async function confirmClearLocal() {
   color: var(--c-text);
 }
 
-.square__person-hits-more {
-  color: var(--slot-gold-text);
-  text-decoration: underline;
-}
-
 .square__person-hits-list {
   display: flex;
   flex-wrap: wrap;
@@ -1199,6 +1181,14 @@ async function confirmClearLocal() {
   margin: var(--s-2) 0 0;
   padding: 0;
   list-style: none;
+}
+
+/* 全量列出後可能有十幾條：橫向排列 + 自動換行；條目可收縮（`min-width: 0`）+ 上限 100%
+   ⇒ 窄容器時文字斷行，**不橫向溢出**（改前只列 3 位、容器單行，無此面）。 */
+.square__person-hits-item {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .square__person-hits-link {
