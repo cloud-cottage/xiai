@@ -24,9 +24,10 @@
  *     成功回包**恰 3 鍵**：`{ok:true, image_id, deleted_objects}`；
  *     失敗回包**恰 3 鍵**：`{ok:false, reason, message}`（**無 `refunded`** —— 弃置不退款）。
  *   · **異步三件套（本單；服務端凍結契約逐字）**：
- *     `ai-enhance-submit` 載荷**封閉四鍵** `image_id / seal_id / face_id / request_id`
+ *     `ai-enhance-submit` 載荷**封閉五鍵** `image_id / seal_id / face_id / request_id / model`
  *     （`request_id` ＝ 前端生成的**本次嘗試穩定編號**，8〜64 位字母數字或下劃線；**同一次嘗試
- *     重發必須復用同一個**才冪等）；成功**恰五鍵** `ok / task_id / status / source_image_id /
+ *     重發必須復用同一個**才冪等；`model` ＝ 档位 id，**可选** —— 缺位 / 空串 ⇒ 服務端按默認檔
+ *     `banana`，非字符串 / 不在封閉兩值集 ⇒ 服務端 `INVALID_VALUE`（零扣費、零寫入、未調上游））；成功**恰五鍵** `ok / task_id / status / source_image_id /
  *     charge{amount,balance}`；失敗**恰四鍵** `ok / reason / message / refunded`。
  *     `ai-enhance-status` 載荷**封閉一鍵** `task_id`；`RUNNING` **恰四鍵** `ok / task_id /
  *     status / upstream_status`；`READY` **恰六鍵** `ok / task_id / status / image_id /
@@ -74,7 +75,7 @@ export const AI_ENHANCE_OP = 'ai-enhance-face'
 
 /**
  * **提交修復任務**的 op 名（服務端**立即回任務號**，上游在雲端繼續跑；全倉唯一出現處）。
- * 載荷**封閉四鍵**：`image_id` / `seal_id` / `face_id` / `request_id`。
+ * 載荷**封閉五鍵**：`image_id` / `seal_id` / `face_id` / `request_id` / `model`（档位，可选）。
  */
 export const AI_ENHANCE_SUBMIT_OP = 'ai-enhance-submit'
 
@@ -100,6 +101,25 @@ export const AI_ENHANCE_DISCARD_OP = 'ai-enhance-discard'
 
 /** **單張修復成本（金）**：調用前在彈窗內明示；**實際扣費以回包 `charge.amount` 爲準**（服務端是判據）。 */
 export const AI_ENHANCE_COST = 10
+
+/**
+ * **人工智能修復档位 id（封闭恰 2 值；前端字面值全仓只落在本文件）** ——
+ * `banana`（**默认**：沿用既有加密上游行与 `/images/edits` 协议）／
+ * `qwen-image-3.0-pro`（阿里云百炼）。服務端同名封闭集 ＝
+ * `cloudfunctions/xiai-user-token/lib/aiModelProfiles.js::AI_MODEL_IDS`（逐字一致）。
+ */
+export const AI_ENHANCE_MODEL_BANANA = 'banana'
+export const AI_ENHANCE_MODEL_QWEN = 'qwen-image-3.0-pro'
+
+/** **档位展示名**（选择器上屏；与 id 同处声明 ⇒ 视图零字面值）。 */
+export const AI_ENHANCE_MODEL_BANANA_LABEL = '香蕉-fast'
+export const AI_ENHANCE_MODEL_QWEN_LABEL = '千問 3.0 Pro'
+
+/** 合法档位 id 封闭集（校验与文案都只取本表；顺序封闭）。 */
+export const AI_ENHANCE_MODEL_IDS = Object.freeze([AI_ENHANCE_MODEL_BANANA, AI_ENHANCE_MODEL_QWEN])
+
+/** **缺位 / 空串时的默认档位**（＝ `banana`；与服务端 `AI_MODEL_DEFAULT` 逐字一致）。 */
+export const AI_ENHANCE_MODEL_DEFAULT = AI_ENHANCE_MODEL_BANANA
 
 /**
  * **`ai-enhance-face` 的雲端調用超時預算（毫秒）**（本單「超時預算」新增）。
@@ -442,6 +462,33 @@ function makeRequestId() {
 }
 
 /**
+ * **档位（`model`）前置校验**（零網路、零扣费；与服务端 `lib/aiModelProfiles.js::modelIdOf`
+ * 同一口径）：缺位（`undefined`）/ 空串 ⇒ 默認檔 `banana`；非字符串（含 `null` / 數字 …）或
+ * 不在封閉兩值集 ⇒ 拒（文案列出兩個合法值）。**校验过了才随 submit 载荷下发**；
+ * 服務端仍是判据（本函数只做前置拦截，不编造档位）。
+ * @param {*} value `input.model` 原值
+ * @returns {{ok:true, id:string}|{ok:false, message:string}}
+ */
+function aiEnhanceModelOf(value) {
+  if (value === undefined) return { ok: true, id: AI_ENHANCE_MODEL_DEFAULT }
+  if (typeof value !== 'string') {
+    return {
+      ok: false,
+      message: `人工智能修復檔位（model）必須是字符串；合法值只有：${AI_ENHANCE_MODEL_IDS.join(' / ')}；本次未發出任何請求、未扣金。`
+    }
+  }
+  const id = value.trim()
+  if (id === '') return { ok: true, id: AI_ENHANCE_MODEL_DEFAULT }
+  if (AI_ENHANCE_MODEL_IDS.indexOf(id) === -1) {
+    return {
+      ok: false,
+      message: `未知的人工智能修復檔位（model＝${id}）；合法值只有：${AI_ENHANCE_MODEL_IDS.join(' / ')}；本次未發出任何請求、未扣金。`
+    }
+  }
+  return { ok: true, id }
+}
+
+/**
  * 是否為**服務端結構化失敗裁決**：回包帶 `refunded` **布爾** ⇒ 退費與否只由服務端說了算
  * （契約：`ai-enhance-submit` 失敗恰四鍵、`ai-enhance-status::FAILED` 恰五鍵，都含 `refunded`；
  * 傳輸層 / 補簽 / 形狀失敗**一律不帶該鍵**）。
@@ -583,7 +630,8 @@ async function pollEnhanceTask(taskId, shouldCancel, context) {
  * 過門後一律交雲端；失敗（補簽 / 服務端拒絕 / 傳輸 / 形狀不可辨識）⇒ **原樣透傳** `{ok:false, …}`
  * （傳輸層例外：換成本文件凍結的上屏整句，見 `AI_ENHANCE_TRANSPORT_MESSAGE`）。
  *
- * @param {{image_id:string, seal_id:string, face_id:string}} input 載荷（封閉三鍵）
+ * @param {{image_id:string, seal_id:string, face_id:string, model?:string}} input 載荷
+ *   （封閉三必填鍵 ＋ 可选档位键 `model`；`model` 缺位 / 空串 ⇒ 服務端按默認檔 `banana`）
  * @param {{taskId?:string, sourceImageId?:string, onTask?:(taskId:string)=>void,
  *          shouldCancel?:()=>boolean}} [runtime] **本單新增的運行時縫**（不改回包形狀）：
  *   `taskId` ＝ **續接**既有任務（詳情頁開窗時由 `listCandidates` / 本組件記憶給出 ⇒ **不再
@@ -618,6 +666,12 @@ export async function enhanceFaceImage(input, runtime) {
       `人工智能修復需要原圖影像編號（image_id）／印章編號（seal_id）／印面編號（face_id）三鍵齊備，本次未發出任何請求、未扣金。`
     )
   }
+  /* 档位（`model`，本单新增第五键）：**前置校验、零網路零扣费** —— 缺位 / 空串 ⇒ 默認檔
+     `banana`；非字符串 / 不在封閉兩值集 ⇒ `INVALID_INPUT`（文案列出兩個合法值）。
+     校验通过才随 submit 载荷下发（服务端仍是判据，且**幂等续接路不 submit ⇒ 不下发**）。 */
+  const modelPick = aiEnhanceModelOf(payload.model)
+  if (!modelPick.ok) return denial(INVALID_INPUT, modelPick.message)
+  const modelId = modelPick.id
 
   /* ------------------------------------------------------------------
      ① **提交**（op `ai-enhance-submit`；**立即回任務號**，上游在雲端繼續跑）——
@@ -643,7 +697,7 @@ export async function enhanceFaceImage(input, runtime) {
   if (taskId === '') {
     const submitted = await userWriteGate(
       AI_ENHANCE_SUBMIT_OP,
-      { image_id: imageId, seal_id: sealId, face_id: faceId, request_id: makeRequestId() },
+      { image_id: imageId, seal_id: sealId, face_id: faceId, request_id: makeRequestId(), model: modelId },
       { readoutKeys: SUBMIT_READOUT_KEYS, timeoutMs: AI_ENHANCE_SUBMIT_TIMEOUT_MS }
     )
     if (submitted && submitted.ok === true && submitted.dev === true) {

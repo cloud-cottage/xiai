@@ -19,11 +19,14 @@
  *     （其间只有空白，无第三个元素）；属性与文案逐字不变（`class` / `type` /
  *     `:data-face-id` / `:title` / `:aria-label` / `@click` / `<AdminBadge />` / 文案）；
  *     `figure` 的 `v-if="face.face_image_id"` 在场 ⇒ 按钮不必重复写该条件。
+ *     **A6（本单新增）**：按钮**右侧同排**的档位下拉 `<select data-ai-enhance-model>`（admin-only
+ *     同门、选项恰两项、`v-model` 组件级 ref、`@click` 把所选值传进 `openAiEnhance(face, model)`）。
  *   B 不可动项：全仓 `[data-admin-action]` 仍**恰 12 值**；`verify-admin-buttons.mjs` 的
  *     `ADMIN_GATES` 仍 **11 门**；`canAiEnhanceFace` 门后紧跟的 class 仍带 `btn--admin`
  *     （与 `verify-admin-buttons` B3 **同一把尺子**：`v-if="gate(?![A-Za-z0-9_$])` 后 320 字内
- *     取 `class=`）；弹窗面 `data-admin-dialog="ai-enhance-face"` / `openAiEnhance(face)` 调用点 /
- *     `function openAiEnhance(` 各 1（**弹窗逻辑零改**）；标题栏内其余四枚按钮一枚不少。
+ *     取 `class=`；**本单该门出现恰 2 次** —— 按钮与档位下拉，两次都须带 `btn--admin`）；
+ *     弹窗面 `data-admin-dialog="ai-enhance-face"` / `openAiEnhance(face, …)` 调用点 /
+ *     `function openAiEnhance(` 各 1；标题栏内其余四枚按钮一枚不少。
  *   C 变异负对照（C1〜C2）：判据必须会响（只在**内存副本**上改，不写被测件）。
  *     另有一次**真盘变异**（真改 `SealDetailView.vue` → 跑本套必红 → 按 sha256 还原）
  *     在本单验收里执行，读数随回件交付。
@@ -36,6 +39,7 @@ import path from 'node:path'
 const HERE = path.dirname(new URL(import.meta.url).pathname)
 const ROOT = path.resolve(HERE, '..')
 const VIEW_REL = 'src/views/SealDetailView.vue'
+const SERVICE_REL = 'src/services/aiEnhance.js'
 const ADMIN_BTNS_REL = 'scripts/verify-admin-buttons.mjs'
 
 /** 被搬按钮的钩子（全仓该值恰 1 处出现在模板实码里）。 */
@@ -246,7 +250,20 @@ function judge(raw) {
   const gateClass = gateHit
     ? (clean.slice(gateHit.index, gateHit.index + 320).match(/class="([^"]*)"/) || [])[1] ?? null
     : null
+  /* 全部命中处的 class（本单该门恰 2 次：按钮 ＋ 档位下拉 ⇒ 两处都须带 `btn--admin`）。 */
+  const gateClassesAll = []
+  const gateReAll = /v-if="canAiEnhanceFace(?![A-Za-z0-9_$])/g
+  let gateMatch = null
+  while ((gateMatch = gateReAll.exec(clean)) !== null) {
+    const cls = clean.slice(gateMatch.index, gateMatch.index + 320).match(/class="([^"]*)"/)
+    gateClassesAll.push(cls ? cls[1] : null)
+  }
   const barSlice = bar ? clean.slice(bar.innerStart, bar.innerEnd) : ''
+  /* A6（本单）：按钮右侧的档位下拉 —— 按元素范围取（开标签 → `</select>`），不按行号。 */
+  const modelSel = openTagOf(clean, 'data-ai-enhance-model')
+  const modelSelClose = modelSel ? clean.indexOf('</select>', modelSel.end) : -1
+  const modelSelTag = modelSel ? modelSel.raw : ''
+  const modelSelInner = modelSel && modelSelClose >= 0 ? clean.slice(modelSel.end + 1, modelSelClose) : ''
   return {
     aiHookHits: countOf(clean, AI_HOOK),
     cardFound: !!card,
@@ -262,20 +279,31 @@ function judge(raw) {
     dataFaceId: /:data-face-id="face\.id"/.test(tag),
     title: attr(':title'),
     aria: attr(':aria-label'),
-    click: /@click="openAiEnhance\(face\)"/.test(tag),
+    click: /@click="openAiEnhance\(face, aiEnhanceModel\)"/.test(tag),
     gateVif: attr('v-if'),
     badgeCount: countOf(inner, '<AdminBadge'),
     label: inner.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(),
     cardVif: card ? (card.open.raw.match(/v-if="([^"]*)"/) || [])[1] ?? null : null,
     gateClass,
+    gateClassesAll,
     barButtonCount: countOf(barSlice, '<button'),
     barHasCorrection: barSlice.includes('data-action="face-correction-multi"'),
     barHasEditFixed: barSlice.includes('data-admin-action="edit-fixed-attributes"'),
     barHasReplace: barSlice.includes('data-admin-action="replace-face-image"'),
     barHasSetBase: barSlice.includes('data-action="set-base-face"'),
     dialogHits: countOf(clean, 'data-admin-dialog="ai-enhance-face"'),
-    clickSites: countOf(clean, '@click="openAiEnhance(face)"'),
-    fnDef: countOf(clean, 'function openAiEnhance(')
+    clickSites: countOf(clean, '@click="openAiEnhance(face, aiEnhanceModel)"'),
+    fnDef: countOf(clean, 'function openAiEnhance('),
+    /* A6（本单）：按钮右侧的档位下拉。 */
+    modelSelectHits: countOf(clean, 'data-ai-enhance-model'),
+    modelSelectGate: (modelSelTag.match(/v-if="([^"]*)"/) || [])[1] ?? null,
+    modelSelectVModel: /v-model="aiEnhanceModel"/.test(modelSelTag),
+    modelOptionCount: countOf(modelSelInner, '<option'),
+    modelOptionsFromConst: countOf(modelSelInner, ':value="aiEnhance.AI_ENHANCE_MODEL_'),
+    modelRefHits: countOf(viewSrc, 'const aiEnhanceModel = ref('),
+    modelRunRefHits: countOf(viewSrc, 'const aiEnhanceRunModel = ref('),
+    modelSelInCard: !!(modelSel && card && modelSel.start > card.innerStart && modelSelClose < card.innerEnd),
+    modelSelAfterAi: !!(modelSel && ai && modelSel.start > ai.closeEnd)
   }
 }
 
@@ -359,8 +387,20 @@ function adminGateIds() {
 /* ================================= 读取真源 =============================== */
 const viewSrc = read(VIEW_REL)
 const viewJudge = judge(viewSrc)
+const serviceSrc = read(SERVICE_REL)
 const adminActions = adminActionValues()
 const gateIds = adminGateIds()
+
+/** 取服务层 `export const NAME = '…'` 的实值（取不到 ⇒ `null`）。 */
+const constValueOf = (name) => {
+  const m = new RegExp(`export const ${name} = '([^']*)'`).exec(serviceSrc)
+  return m ? m[1] : null
+}
+/** 取别名常量（`export const NAME = OTHER`）指向的实值（二级解析；取不到 ⇒ `null`）。 */
+const aliasValueOf = (name) => {
+  const m = new RegExp(`export const ${name} = ([A-Za-z_$][A-Za-z0-9_$]*)`).exec(serviceSrc)
+  return m ? constValueOf(m[1]) : null
+}
 
 /* --------------------------------- A 落位 -------------------------------- */
 section('A', '落位：【人工智能修復】在 figure[data-face-image-card] 影像卡内、不在 .face-block__admin-actions 标题栏内、紧跟【刪除】同级同排、属性与文案逐字不变')
@@ -388,7 +428,7 @@ check('A3', '同级关系：按钮紧跟 `data-action="image-delete"`【刪除�
   gapHasTag: viewJudge.gapHasTag
 })
 
-check('A4', '属性与文案**逐字不变**：`class="btn btn--ghost btn--admin"` ＋ `type="button"` ＋ `:data-face-id="face.id"` ＋ `:title` / `:aria-label`（含「僅${ADMIN_LABEL}可見」）＋ `@click="openAiEnhance(face)"` ＋ `v-if="canAiEnhanceFace && !face.isEdge"', {
+check('A4', '属性与文案**逐字不变**：`class="btn btn--ghost btn--admin"` ＋ `type="button"` ＋ `:data-face-id="face.id"` ＋ `:title` / `:aria-label`（含「僅${ADMIN_LABEL}可見」）＋ `@click="openAiEnhance(face, aiEnhanceModel)"`（本单：所选档位随 click 传入）＋ `v-if="canAiEnhanceFace && !face.isEdge"', {
   cls: 'btn btn--ghost btn--admin',
   type: 'button',
   dataFaceId: true,
@@ -412,6 +452,47 @@ check('A5', '按钮体不变：`<AdminBadge />` 恰 1 ＋ 文案恰为「人工�
   cardVif: 'face.face_image_id'
 }, { badgeCount: viewJudge.badgeCount, label: viewJudge.label, cardVif: viewJudge.cardVif })
 
+check('A6', '档位下拉（本单新增）：`<select data-ai-enhance-model>` **恰 1 处**、落在同一影像卡内且**在按钮之后**（右侧同排）、门逐字 `v-if="canAiEnhanceFace && !face.isEdge"`、`v-model="aiEnhanceModel"`、选项**恰 2 项**且 value 一律取 `aiEnhance.AI_ENHANCE_MODEL_*` 常量（视图零 id 字面值）、组件级 ref 恰 2（选择 ＋ 本次下发，零浏览器存储）', {
+  selectHits: 1,
+  inCard: true,
+  afterAiButton: true,
+  gate: 'canAiEnhanceFace && !face.isEdge',
+  vModel: true,
+  optionCount: 2,
+  optionsFromConst: 2,
+  modelRefHits: 1,
+  runRefHits: 1
+}, {
+  selectHits: viewJudge.modelSelectHits,
+  inCard: viewJudge.modelSelInCard,
+  afterAiButton: viewJudge.modelSelAfterAi,
+  gate: viewJudge.modelSelectGate,
+  vModel: viewJudge.modelSelectVModel,
+  optionCount: viewJudge.modelOptionCount,
+  optionsFromConst: viewJudge.modelOptionsFromConst,
+  modelRefHits: viewJudge.modelRefHits,
+  runRefHits: viewJudge.modelRunRefHits
+})
+
+/* --------------------------------- A7 档位常量（本单 P4-e / P4-f） ---------------------- */
+check('A7', '档位常量（本单）：**e** 下拉默认档 —— 服务层 `AI_ENHANCE_MODEL_DEFAULT` 实值逐字 `banana`（经别名二级解析到实值），且视图两处 ref 都取 `aiEnhance.AI_ENHANCE_MODEL_DEFAULT`；**f** 两个上屏 label 常量实值逐字 ＝ `香蕉-fast` / `千問 3.0 Pro`（繁体「問」）、选项 `<option>` 的 value 与文案**都走常量**、视图内档位 id **零字面值**', {
+  defaultModel: 'banana',
+  viewUsesDefaultConst: 2,
+  bananaLabel: '香蕉-fast',
+  qwenLabel: '千問 3.0 Pro',
+  optionValuesFromConst: 2,
+  optionLabelsFromConst: 2,
+  viewIdLiterals: 0
+}, {
+  defaultModel: aliasValueOf('AI_ENHANCE_MODEL_DEFAULT'),
+  viewUsesDefaultConst: countOf(viewSrc, 'ref(aiEnhance.AI_ENHANCE_MODEL_DEFAULT)'),
+  bananaLabel: constValueOf('AI_ENHANCE_MODEL_BANANA_LABEL'),
+  qwenLabel: constValueOf('AI_ENHANCE_MODEL_QWEN_LABEL'),
+  optionValuesFromConst: countOf(viewSrc, ':value="aiEnhance.AI_ENHANCE_MODEL_'),
+  optionLabelsFromConst: countOf(viewSrc, '{{ aiEnhance.AI_ENHANCE_MODEL_'),
+  viewIdLiterals: countOf(viewSrc, "'banana'") + countOf(viewSrc, "'qwen-image-3.0-pro'")
+})
+
 /* --------------------------------- B 不可动项 ---------------------------- */
 section('B', '不可动项：admin 12 值 / ADMIN_GATES 11 门 / canAiEnhanceFace 门后仍紧跟 btn--admin / 弹窗与 openAiEnhance 零改 / 标题栏其余四枚按钮一枚不少')
 
@@ -422,12 +503,13 @@ check('B2', '`verify-admin-buttons.mjs` 的 `ADMIN_GATES` 仍**恰 11 门**（�
   hasAi: gateIds.includes('canAiEnhanceFace')
 })
 
-check('B3', '`verify-admin-buttons` B3 同一把尺子：`v-if="canAiEnhanceFace…"` 后 320 字内取到的 `class=` 仍含 `btn--admin`（搬迁后该门仍须紧跟带 `btn--admin` 的 class）', { hitCount: 1, classOk: true }, {
-  hitCount: countOf(viewSrc, 'v-if="canAiEnhanceFace'),
-  classOk: !!(viewJudge.gateClass && /\bbtn--admin\b/.test(viewJudge.gateClass))
+check('B3', '`verify-admin-buttons` B3 同一把尺子：`v-if="canAiEnhanceFace…"` 后 320 字内取到的 `class=` 均含 `btn--admin`（**本单该门恰 2 次** —— 按钮 ＋ 档位下拉，两处都须紧跟带 `btn--admin` 的 class；命中数仍钉死，防「没取到样本」冒充全绿）', { hitCount: 2, allClassesAdmin: true }, {
+  hitCount: viewJudge.gateClassesAll.length,
+  allClassesAdmin:
+    viewJudge.gateClassesAll.length === 2 && viewJudge.gateClassesAll.every((cls) => cls && /\bbtn--admin\b/.test(cls))
 })
 
-check('B4', '弹窗与函数零改：`data-admin-dialog="ai-enhance-face"` 恰 1、`@click="openAiEnhance(face)"` 恰 1、`function openAiEnhance(` 恰 1（本单只挪按钮，不动弹窗 / 计费 / 三件套）', {
+check('B4', '弹窗与函数零改：`data-admin-dialog="ai-enhance-face"` 恰 1、`@click="openAiEnhance(face, aiEnhanceModel)"` 恰 1（本单：所选档位随 click 传入）、`function openAiEnhance(` 恰 1', {
   dialogHits: 1,
   clickSites: 1,
   fnDef: 1

@@ -49,6 +49,13 @@
  *  ⑪ **幂等**：同请求号重放 ⇒ 不重复扣金、不重复调上游、不重复建行，回首次结果
  *     （`idempotent: true`）；**并发两发同请求号** ⇒ 恰一路真跑、另一路等行回放（扣金恰一次、
  *     行恰一条、上游恰一调）。
+ *  ⑫ **档位（本单）：legacy 同步路恒 `banana`、前端已零调用点** —— 本文件的
+ *     `enhanceFace` / `callUpstreamAndFetchImage` **只走默认档 `banana`**：上游仍取
+ *     `lib/aiUpstream.resolveUpstreamSecret`、协议仍 `images_edits`（`POST {base}/images/edits`、
+ *     请求体与取图分支逐字不变），**不接受 `model` 入参、不新增档位分支**；前端已不再调用
+ *     `ai-enhance-face`（`src/services/aiEnhance.js` 文件头载明：常量与读数键面只留给离线自检
+ *     与旧契约对照，本文件内零调用点）。档位分叉**只**落在 `lib/aiModelProfiles.js`
+ *     （唯一档位注册表与协议适配点）与 `lib/aiEnhanceTasks.js` 的提交 / 状态两跳（异步主路）。
  *
  * 存储 / 读点纪律：本文件**零取库句柄字面**（集合句柄一律经 `lib/ops.js` 的既有
  * 注入缝 / 导出读点取得 ⇒ 静态门 A8 / A8b 照旧成立）；上游明文 key 不打印、不日志、不进回包。
@@ -903,14 +910,20 @@ async function pollTaskUntilImage(fetchImpl, upstream, taskId) {
  */
 async function callUpstreamAndFetchImage(upstream, imageDataUrl) {
   const startedAt = Date.now()
-  const url = `${text(upstream.base_url).replace(/\/+$/, '')}/images/edits`
-  const body = JSON.stringify({
-    model: text(upstream.model),
-    prompt: AI_ENHANCE_PROMPT,
-    size: AI_ENHANCE_SIZE,
-    resolution: AI_ENHANCE_RESOLUTION,
-    image: imageDataUrl
-  })
+  /* **协议适配单点（本单 · 消第二构造点）**：URL 与请求体一律经 `lib/aiModelProfiles.js`
+     的 `buildUpstreamRequest` 取 —— 本函数不再自己拼 `url` / `body`（`images_edits` 的
+     路径字面全仓只活在 `aiModelProfiles.js` 一处，legacy 与异步主路共用）。
+     **函数内惰性 require**：打破 `aiModelProfiles → aiEnhance → aiModelProfiles` 循环
+     （**勿在文件顶层 require**）。`protocol` 固定 `images_edits` ⇒ 请求体逐字不变
+     （`{model, prompt, size:'1:1', resolution:'1K', image}`，`size` / `resolution` 仍取本文件
+     导出常量），legacy 其余行为（`b64_json` / `url` / `task_id` 轮询）一字不改。 */
+  const aiModelProfiles = require('./aiModelProfiles.js')
+  const request = aiModelProfiles.buildUpstreamRequest(
+    { protocol: aiModelProfiles.PROTOCOL_IMAGES_EDITS, base_url: upstream.base_url, model: upstream.model },
+    { prompt: AI_ENHANCE_PROMPT, imageDataUrl }
+  )
+  const url = request.url
+  const body = request.body
   const timeoutMs = Number(upstream.timeout_ms) > 0 ? Number(upstream.timeout_ms) : 60000
   let status = 0
   try {

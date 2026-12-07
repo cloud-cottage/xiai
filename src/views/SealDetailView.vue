@@ -2758,10 +2758,14 @@ async function onSealFaceAdded(result) {
      仅管理员渲染；仅**印面（FACE）且已有影像编号**可修 —— 无源图无从修）。修復对象是**影像**
      不是印面 / 印章 ⇒ 入口随影像卡走，不放印面块标题旁的管理员动作区。
    - 通道：`services/aiEnhance.js` 的**异步三件套**（op `ai-enhance-submit` 提交载荷封闭
-     **四键** image_id / seal_id / face_id / **request_id** ⇒ 立即回任务号；`ai-enhance-status`
+     **五键** image_id / seal_id / face_id / **request_id** / **model**（档位，缺位 ⇒ 默认
+     `banana`）⇒ 立即回任务号；`ai-enhance-status`
      每 4 秒轮询；`ai-enhance-list` 列本印面任务）—— 与勘误 / 采纳同一用户令牌通道（含补签
      自愈）。**服务端是唯一判据**；legacy `ai-enhance-face`（同步长调用、网关约 60 秒必掐）
      **前端已不再调用**（常量保留）。
+   - **档位下拉（本单）**：【人工智能修復】右侧同排一枚极小 `<select data-ai-enhance-model>`
+     （admin-only 同门、选项恰两项、默认 `banana`、选择只存组件级 ref），点击时随
+     `openAiEnhance(face, model)` 把所选值带进本次提交；**不新增 `data-admin-action` 取值**。
    - **开窗先续接（本单）**：`openAiEnhance` 立即调 `listCandidates(face.id)`（探测期间
      【開始修復】**禁点** ⇒ 不会在既有任务之上重复提交、重复扣金）：
      · 有 `SUBMITTED` / `RUNNING` ⇒ 进「進行中」并**续轮询同一个 task_id**；
@@ -2835,6 +2839,24 @@ const aiEnhanceCost = aiEnhance.AI_ENHANCE_COST
 
 /** 管理员门：与「編輯固定屬性」同一服务层判定（`role === 'admin'`；非管理员 / 游客 ⇒ 不渲染）。 */
 const canAiEnhanceFace = computed(() => seals.canEditFixedAttributes())
+
+/**
+ * **档位下拉的当前选择**（本单新增；**组件级 ref，零 localStorage / IndexedDB**）。
+ * 默认 `banana`；选项恰两项（id 与展示名一律取 `services/aiEnhance.js` 常量，视图零字面值）。
+ */
+const aiEnhanceModel = ref(aiEnhance.AI_ENHANCE_MODEL_DEFAULT)
+
+/**
+ * **本次开窗实际下发的档位**（点击【人工智能修復】时由 `openAiEnhance(face, model)` 把所选值
+ * 带进来并在此定格；`runAiEnhance` 只读它 ⇒ 开窗后即便再动下拉，也只影响**下一次**点击）。
+ * 同样只是组件级 ref（零浏览器存储）。
+ */
+const aiEnhanceRunModel = ref(aiEnhance.AI_ENHANCE_MODEL_DEFAULT)
+
+/** 档位选择归一（选择器只可能给封闭两值之一；缺位 / 未知值 ⇒ 默认档 `banana`，**不编造第三档**）。 */
+function aiEnhanceModelPick(model) {
+  return model === aiEnhance.AI_ENHANCE_MODEL_QWEN ? aiEnhance.AI_ENHANCE_MODEL_QWEN : aiEnhance.AI_ENHANCE_MODEL_BANANA
+}
 
 /** 【取】可用性：**仅回包成功**（`done` 且有修復影像编号）才可点。 */
 const aiEnhanceAcceptable = computed(
@@ -2953,7 +2975,9 @@ async function runAiEnhance(face, resume) {
     {
       image_id: face.face_image_id,
       seal_id: sealId,
-      face_id: face.id
+      face_id: face.id,
+      /* 档位（本单）：点击时定格的选择；服务层校验后随 submit 载荷下发（续接路不 submit ⇒ 不用）。 */
+      model: aiEnhanceRunModel.value
     },
     {
       taskId: held.taskId || '',
@@ -2995,7 +3019,10 @@ async function runAiEnhance(face, resume) {
  * `probeAiEnhance`）：命中 ⇒ 自动续接（**不再 submit、不再扣金**）；没命中 ⇒ 真正发请求仍由
  * 【開始修復】（`startAiEnhance`）触发。
  */
-function openAiEnhance(face) {
+function openAiEnhance(face, model) {
+  /* **档位随点击带入（本单）**：所选值在点击这一刻定格进 `aiEnhanceRunModel` ⇒ 本次开窗 /
+     本次提交用它（缺位 / 未知值一律回落默认档，不编造第三档）。 */
+  aiEnhanceRunModel.value = aiEnhanceModelPick(model)
   aiEnhanceFeedback.value = ''
   aiEnhanceResult.value = null
   aiEnhanceError.value = ''
@@ -3775,11 +3802,29 @@ async function onImageBookChange(imageId, event) {
               :data-face-id="face.id"
               :title="`人工智能修復（僅${ADMIN_LABEL}可見）`"
               :aria-label="`人工智能修復（僅${ADMIN_LABEL}可見）`"
-              @click="openAiEnhance(face)"
+              @click="openAiEnhance(face, aiEnhanceModel)"
             >
               <AdminBadge />
               人工智能修復
             </button>
+            <!-- 管理员专属**档位下拉**（本单；普通用户 / 游客 ⇒ 不渲染，DOM 零命中）：紧跟
+                 【人工智能修復】**右侧同排**、极小（与按钮同高、字号 ≤12px、弱边框、窄屏可收缩
+                 不撑破卡片行）。选择只存**组件级 ref**（零 localStorage / IndexedDB），点击按钮时
+                 随 `openAiEnhance(face, model)` 一并带入；钩子 `data-ai-enhance-model`
+                 （**不新增 `data-admin-action` 取值** —— 该族仍恰 12 值）；选项恰两项、默认
+                 `banana`，id 与展示名一律取 `services/aiEnhance.js` 常量（视图零字面值）。 -->
+            <select
+              v-if="canAiEnhanceFace && !face.isEdge"
+              class="btn--admin face-block__ai-model"
+              data-ai-enhance-model
+              :data-face-id="face.id"
+              :title="`修復档位（僅${ADMIN_LABEL}可見）`"
+              :aria-label="`修復档位（僅${ADMIN_LABEL}可見）`"
+              v-model="aiEnhanceModel"
+            >
+              <option :value="aiEnhance.AI_ENHANCE_MODEL_BANANA">{{ aiEnhance.AI_ENHANCE_MODEL_BANANA_LABEL }}</option>
+              <option :value="aiEnhance.AI_ENHANCE_MODEL_QWEN">{{ aiEnhance.AI_ENHANCE_MODEL_QWEN_LABEL }}</option>
+            </select>
             <!-- 影像勘誤入口已**并入**「可標記屬性」区的**唯一**【勘誤】入口（本單：两个入口合一）：
                  本影像卡不再单列【勘誤】钮（页面上 `/^勘誤$/` 的可见按钮因此恰 1 个）；影像操作
                  移到合并弹窗的「影像」页签内完成，页签内保留 `data-action="image-correction"` 钩子
@@ -5543,6 +5588,25 @@ async function onImageBookChange(imageId, event) {
   border-radius: var(--r-md);
   color: var(--c-text-muted);
   font-size: var(--t-xs);
+}
+
+/* 【人工智能修復】**档位下拉**（管理员专属；紧跟按钮右侧同排；本单新增）。
+   与 `.btn` 同高（34px）、字号 ≤12px（`--t-xs`＝12px）、弱边框（1px `--c-line` ＋ `.btn--admin`
+   的虚线轮廓）、`max-width:100%` ＋ `min-width:0` ⇒ 窄屏收缩换行、**不撑破卡片行**。 */
+.face-block__ai-model {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 var(--s-2);
+  font-size: var(--t-xs);
+  color: var(--c-text);
+  background: var(--c-surface-sunken);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+  vertical-align: middle;
+  cursor: pointer;
 }
 
 .face-block__figure-title,

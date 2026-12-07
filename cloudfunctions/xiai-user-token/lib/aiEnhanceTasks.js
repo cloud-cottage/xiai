@@ -24,8 +24,9 @@
  *     `xiai_balances` 同族 —— 集合名字面只活在本文件（`AI_ENHANCE_TASKS_COLLECTION`），
  *     **不进** `lib/ops.js::COLLECTIONS` 登记表、**更不进**前端 `CLOUD_COLLECTIONS` ⇒ 客户端零读面；
  *     读写一律经 `lib/ops.js` 的既有读点（`readRows`）与唯一写点（`persist`）。
- *     行字段（冻结）：`_id`（＝对外 `task_id` ＝ `aiet-` ＋ `sha256(uid 竖线 request_id)` 十六进制
- *     **前 16 位**）、`uid`、`request_id`、`source_image_id`、`seal_id`、`face_id`、`status`
+ *     行字段（冻结，**本单 19 → 20**）：`_id`（＝对外 `task_id` ＝ `aiet-` ＋ `sha256(uid 竖线 request_id)` 十六进制
+ *     **前 16 位**）、`uid`、`request_id`、`source_image_id`、`seal_id`、`face_id`、
+ *     `model`（**档位 id 逐字**；**读旧行缺该键 ⇒ 按默认档 `banana` 处理、只读不回填**）、`status`
  *     （**只允许** `SUBMITTED` / `RUNNING` / `READY` / `FAILED` 四个字面值）、`upstream_task_id`、
  *     `upstream_status`（数字）、`product_image_id`、`charge_amount`、`charge_state`
  *     （**恰两字面值** `PENDING`（已落行、尚未扣费）/ `CHARGED`（已扣费）；**读旧行缺该键 ⇒
@@ -34,15 +35,20 @@
  *     `deadline_at`；另按派单方明文点名补记 `elapsed_ms`（入册耗时）。
  *  ② **管理员门**：三 op 的**第一行**都是既有的 `ops.adminWhitelistDenial`（零读零写地拒；
  *     缺 env / 非白名单 ⇒ 结构化拒绝，**不因未配置而放行**）。
- *  ③ **`ai-enhance-submit`**：载荷封闭**恰四键** `image_id` / `seal_id` / `face_id` / `request_id`
- *     （多一键 / 少一键都拒；`request_id` 必须 8〜64 位字母数字或下划线横线，否则 `INVALID_VALUE`）
+ *  ③ **`ai-enhance-submit`**：载荷封闭**恰五键** `image_id` / `seal_id` / `face_id` / `request_id`
+ *     / `model`（**本单扩面**：必填仍恰四键 —— `model` 缺位或空串 ⇒ 按默认档 `banana`；
+ *     非字符串或不在封闭两值集 `banana` / `qwen-image-3.0-pro` ⇒ `INVALID_VALUE`（文案列出两个
+ *     合法值）、**零扣费零写入未调上游**；多一键 / 少必填键都拒；`request_id` 必须 8〜64 位
+ *     字母数字或下划线横线，否则 `INVALID_VALUE`）
  *     → 幂等预查（同 uid 同 `request_id` 已有行 ⇒ **直接回放该行，零扣费零上游**；行是
  *     `charge_state:'PENDING'` 的中断残留 ⇒ **续做本跳**，不回放半成品）
  *     → 读源影像行与对象字节（与 `lib/aiEnhance.js` ④ 步**同一套拒绝面**，零扣费）
- *     → 解析上游配置（缺则零扣费）→ **先落任务行 `SUBMITTED`（`charge_state:'PENDING'` ＋
+ *     → 解析档位（`aiModelProfiles.resolveProfile`；缺配置则零扣费）→ **先落任务行 `SUBMITTED`（`charge_state:'PENDING'` ＋
  *     `charge_amount:0`）→ 预扣 10 金 → 回写 `charge_amount:10 / charge_state:'CHARGED' /
  *     charge_balance_after`**（`idem_key` 形态沿用 `ai-enhance-<image_id>-<request_id>`）
- *     → 调上游 `POST /images/edits` 取异步任务号（**上游 POST 预算 45 秒 / 整段墙钟 50 秒**：读源字节 / 解配置 /
+ *     → 调上游取任务号 / 图（**协议按档位分叉、只在上游调用处分支**：`banana` ＝ `POST /images/edits`、
+ *     `qwen-image-3.0-pro` ＝ `POST /images/generations`，入册 / 退款 / 幂等仍同一套；
+ *     **上游 POST 预算 45 秒 / 整段墙钟 50 秒**：读源字节 / 解配置 /
  *     落行 / 扣费 / 上游 POST 每步都在段内，超时即**先退款、再把行转 `FAILED(UPSTREAM_ERROR,
  *     「提交超過 45 秒…」)`**、**绝不等网关约 60 秒**；收尾写库另给 ≤6 秒宽限 ⇒ 最坏总时长 ≤ 56 秒）
  *     → 行回写 `upstream_task_id`、`deadline_at` ＝ `created_at` ＋ 20 分钟。成功回包**恰五键**
@@ -80,8 +86,9 @@
  * `chargePoints` / `refundPoints`（＝ `lib/aiEnhance.js::chargeTen` / `refundTen` 的同一账本单点、
  * 同一 `idem_key` 形态）；行读走 `ops.readRows`、行写走 `ops.persist`、对象字节走
  * `ops.readArtifactBytes` / `ops.uploadDisplayArtifactBytes`、`seq` 单点走
- * `ops.nextImageSeqOf` / `ops.imageSeqsOf`、门走 `ops.adminWhitelistDenial`、上游配置走
- * `lib/aiUpstream.resolveUpstreamSecret`；魔数判容器 / 产物族 / 源键候选 / 幂等键 / 新影像行编号
+ * `ops.nextImageSeqOf` / `ops.imageSeqsOf`、门走 `ops.adminWhitelistDenial`、档位解析与上游协议走
+ * `lib/aiModelProfiles.js`（**唯一档位注册表与协议适配点**；`banana` 档内部仍取
+ * `lib/aiUpstream.resolveUpstreamSecret`，`qwen-image-3.0-pro` 档取 `XIAI_QIANWEN_API_KEY`）；魔数判容器 / 产物族 / 源键候选 / 幂等键 / 新影像行编号
  * 等纯函数一律取 `lib/aiEnhance.js` **已导出**的单点（`sniffImageMime` / `PRODUCT_MIME_EXT` /
  * `SOURCE_KEY_EXTS` / `SOURCE_KEY_PATTERN` / `SOURCE_MAX_BYTES` / `idemKeyOf` /
  * `imageIdOfIdemKey` / `AI_ENHANCE_SIZE` / `AI_ENHANCE_RESOLUTION` / `AI_ENHANCE_COST` /
@@ -99,6 +106,9 @@ const { REASONS, deny, isCollectionNotExistError } = require('./config.js')
 const { AI_ENHANCE_PROMPT } = require('./aiEnhancePrompt.js')
 /* 纯函数与常量单点（已导出面）：产物族 / 源键形态 / 幂等键 / 新影像行编号 / 尺寸与分辨率 / 金额。 */
 const aiEnhance = require('./aiEnhance.js')
+/* 档位注册表与协议适配点单点（本单新增）：`model` 值域门 `modelIdOf` ＋ 档位解析
+   `resolveProfile` ＋ 上游请求 / 取图字段 / 诊断短语的协议适配 —— 本文件不写第二套。 */
+const aiModelProfiles = require('./aiModelProfiles.js')
 
 /* --------------------------------------------------------------------------- *
   常量面（封闭；客户端一律不可改）
@@ -132,8 +142,12 @@ const TASK_DEADLINE_MS = 20 * 60 * 1000
 /** `request_id` 形态：**8〜64 位**字母 / 数字 / 下划线 / 横线。 */
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/
 
-/** 载荷封闭键面（各恰 N 键；未知键 ⇒ `INVALID_FIELD`、缺 / 空 ⇒ `MISSING_REQUIRED`）。 */
-const SUBMIT_ALLOWED_KEYS = Object.freeze(['image_id', 'seal_id', 'face_id', 'request_id'])
+/** 载荷封闭键面（各恰 N 键；未知键 ⇒ `INVALID_FIELD`、缺 / 空 ⇒ `MISSING_REQUIRED`）。
+ *  **本单「档位」扩面**：submit 载荷由**恰四键 → 恰五键**（新增可选键 `model`）——
+ *  `model` **不进**必填面（缺位 / 空串 ⇒ 按默认档 `banana`），故必填判定仍取
+ *  `SUBMIT_REQUIRED_KEYS`（**恰四键，一字不改**）。 */
+const SUBMIT_ALLOWED_KEYS = Object.freeze(['image_id', 'seal_id', 'face_id', 'request_id', 'model'])
+const SUBMIT_REQUIRED_KEYS = Object.freeze(['image_id', 'seal_id', 'face_id', 'request_id'])
 const STATUS_ALLOWED_KEYS = Object.freeze(['task_id'])
 const LIST_ALLOWED_KEYS = Object.freeze(['face_id'])
 
@@ -775,12 +789,21 @@ function taskErrorOf(parsed) {
 }
 
 /**
- * 调上游 `POST <base_url>/images/edits` **取异步任务号**（提交跳；**上游 POST 预算 45 秒**）。
- * 请求体五键与同步面逐字同（`model` / `prompt`（`lib/aiEnhancePrompt.js` 逐字）/ `size` `1:1` /
- * `resolution` `1K` / `image` `data:` URL）；回包三分支：
- *   · `data[0].task_id` ＝ **异步入队回执** ⇒ 回 `{ok:true, task_id}`（**不轮询**）；
- *   · `data[0].b64_json` / `data[0].url` ＝ **同步回图的老形态** ⇒ 回 `{ok:true, bytes}`
- *     （调用方在 submit 内直接完成入库并置 `READY`）；
+ * 调上游**取异步任务号 / 直接取图**（提交跳；**上游 POST 预算 45 秒**）。
+ * **协议按档位分叉（本单 · 唯一上游调用处分支点）**：URL 后缀、请求体键面与回包取图字段
+ * 一律取 `lib/aiModelProfiles.js` 的协议适配点（`buildUpstreamRequest` / `readImageOutcome` /
+ * `missingImagePhrase`），本函数**零第二套拼法** —— 失败 / 退款 / 落库 / 入册 / 幂等仍走
+ * 调用方同一套路径：
+ *   · `images_edits`（`banana`，**行为逐字不变**）：`POST {base}/images/edits`，体五键
+ *     （`model` ＝ 加密行、`prompt` `lib/aiEnhancePrompt.js` 逐字、`size` `1:1`、
+ *     `resolution` `1K`、`image` `data:` URL）；回包 `data[0].task_id` ＝ **异步入队回执**
+ *     ⇒ 回 `{ok:true, task_id}`（**不轮询**）、`b64_json` / `url` ＝ **同步回图的老形态**
+ *     ⇒ 回 `{ok:true, bytes}`（调用方在 submit 内直接完成入库并置 `READY`）、
+ *     `data[0].url` ＝ 下载路（相位换 `DOWNLOAD`）；
+ *   · `images_generations`（`qwen-image-3.0-pro`）：`POST {base}/images/generations`，体
+ *     `{model, prompt, image, size:'1024x1024', n:1, response_format:'b64_json'}`；取图
+ *     **优先** `data[0].b64_json`（base64 解码）→ 兼容 `data[0].url` 下载 → 两者皆无 ⇒
+ *     复用既有「回包缺圖片數據（形狀＝…）」诊断短语；
  *   · 两条都没有 / 非 2xx / 超时 / 网络错 ⇒ `{ok:false, reason: UPSTREAM_ERROR, message}`。
  * 明文 key 永不进回包、不打印。
  * **失败回包的 `message`（＝ 行上的 `error_message`）末尾追加相位指纹**
@@ -788,23 +811,21 @@ function taskErrorOf(parsed) {
  * `submitPhaseFingerprint`；**只在失败分支追加**，成功回包键面 / 文案零变化，`reason` 零新增；
  * `cause` 段只在 `transportCauseOf(error)` 给出非空链时在场 —— 传输层真因 `ConnectTimeoutError` /
  * `UND_ERR_CONNECT_TIMEOUT` / `ECONNRESET` … 据此一眼可见）。
- * @param {{base_url:string, model:string, key:string, timeout_ms:number}} upstream 解出的上游配置
+ * @param {{id:string, protocol:string, base_url:string, model:string, key:string,
+ *          timeout_ms:number}} profile `aiModelProfiles.resolveProfile` 解出的档位（明文 key 只在服务端内存流转）
  * @param {string} imageDataUrl 输入图 `data:` URL
  * @param {function(string):void} [onStage] **阶段游标回传缝**（可选；缺省不报 ⇒ 零行为差）：
  *   恰在相位切换点各报一次 `POST` / `DOWNLOAD`（供外层段级超时指纹取 `phase=`；纯字符串回调、零 I/O）
  * @returns {Promise<{ok:true, task_id:string, status:number}|{ok:true, bytes:Buffer, status:number}|{ok:false, reason:string, message:string}>}
  */
-async function submitUpstreamTask(upstream, imageDataUrl, onStage) {
+async function submitUpstreamTask(profile, imageDataUrl, onStage) {
   const startedAt = Date.now()
-  const url = `${text(upstream.base_url).replace(/\/+$/, '')}/images/edits`
-  const body = JSON.stringify({
-    model: text(upstream.model),
-    prompt: AI_ENHANCE_PROMPT,
-    size: aiEnhance.AI_ENHANCE_SIZE,
-    resolution: aiEnhance.AI_ENHANCE_RESOLUTION,
-    image: imageDataUrl
-  })
-  const configured = Number(upstream.timeout_ms) > 0 ? Number(upstream.timeout_ms) : 60000
+  /* **协议适配（唯一分叉点）**：URL ＋ 请求体按 `profile.protocol` 取；`banana` 的体与 URL
+     与本单改动前逐字相等（`buildUpstreamRequest` 内 `size` / `resolution` 仍取 `aiEnhance` 导出常量）。 */
+  const request = aiModelProfiles.buildUpstreamRequest(profile, { prompt: AI_ENHANCE_PROMPT, imageDataUrl })
+  const url = request.url
+  const body = request.body
+  const configured = Number(profile.timeout_ms) > 0 ? Number(profile.timeout_ms) : 60000
   const timeoutMs = Math.max(1000, Math.min(configured, SUBMIT_POST_BUDGET_MS))
   let status = 0
   /* **相位（本单「失败相位指纹」）**：`POST` ＝ 上游入队调用；`DOWNLOAD` ＝ 取图下载。
@@ -828,7 +849,7 @@ async function submitUpstreamTask(upstream, imageDataUrl, onStage) {
     const fetchImpl = resolveFetch()
     const response = await fetchImpl(url, {
       method: 'POST',
-      headers: authHeadersOf(upstream, 'application/json'),
+      headers: authHeadersOf(profile, 'application/json'),
       body,
       signal: AbortSignal.timeout(timeoutMs)
     })
@@ -847,57 +868,57 @@ async function submitUpstreamTask(upstream, imageDataUrl, onStage) {
       return fail(upstreamFailureMessage(status, upstreamDetailOf(raw)))
     }
     const payload = await response.json()
-    const first = payload && Array.isArray(payload.data) && payload.data.length > 0 ? payload.data[0] : null
-    if (first && typeof first === 'object') {
-      const taskId = text(first.task_id)
-      if (taskId !== '') return { ok: true, task_id: taskId, status }
-      if (typeof first.b64_json === 'string' && first.b64_json !== '') {
-        const bytes = Buffer.from(first.b64_json, 'base64')
-        if (bytes.length > 0) return { ok: true, bytes, status }
-        return fail(upstreamFailureMessage(status, '回圖字節為空'))
-      }
-      if (typeof first.url === 'string' && first.url !== '') {
-        const remain = Math.max(1000, Math.min(STATUS_DOWNLOAD_BUDGET_MS, SUBMIT_POST_BUDGET_MS - (Date.now() - startedAt)))
-        let download = null
-        /* 取图下载的**传输层异常**（本单）：记下错误本体 ⇒ `cause` 链进 `錯誤=` 旁的 `cause=` 段。 */
-        let downloadError = null
-        /* 换相位：此后（含外层 catch）指纹只报**取图下载**相位的读数。 */
-        phase = 'DOWNLOAD'
+    /* **取图相位（协议适配点 · 唯一分叉点之二）**：`data[0]` 的字段判定一律取
+       `aiModelProfiles.readImageOutcome` —— `banana`（`images_edits`）＝ `task_id` → `b64_json`
+       → `url`（**行为逐字不变**）；`qwen`（`images_generations`）＝ `b64_json` → `url`（不认
+       `task_id`）。本函数只按 `kind` 分流，**零第二套字段判定**。 */
+    const outcome = aiModelProfiles.readImageOutcome(payload, profile)
+    if (outcome.kind === 'task') return { ok: true, task_id: outcome.task_id, status }
+    if (outcome.kind === 'bytes') return { ok: true, bytes: outcome.bytes, status }
+    if (outcome.kind === 'empty') return fail(upstreamFailureMessage(status, '回圖字節為空'))
+    if (outcome.kind === 'url') {
+      const remain = Math.max(1000, Math.min(STATUS_DOWNLOAD_BUDGET_MS, SUBMIT_POST_BUDGET_MS - (Date.now() - startedAt)))
+      let download = null
+      /* 取图下载的**传输层异常**（本单）：记下错误本体 ⇒ `cause` 链进 `錯誤=` 旁的 `cause=` 段。 */
+      let downloadError = null
+      /* 换相位：此后（含外层 catch）指纹只报**取图下载**相位的读数。 */
+      phase = 'DOWNLOAD'
+      downloadStatus = 0
+      if (reportStage) reportStage(phase)
+      try {
+        download = await fetchImpl(outcome.url, { signal: AbortSignal.timeout(remain) })
+        downloadStatus = Number(download && download.status) || 0
+      } catch (error) {
+        download = null
         downloadStatus = 0
-        if (reportStage) reportStage(phase)
-        try {
-          download = await fetchImpl(first.url, { signal: AbortSignal.timeout(remain) })
-          downloadStatus = Number(download && download.status) || 0
-        } catch (error) {
-          download = null
-          downloadStatus = 0
-          downloadError = error
-        }
-        if (!download || download.ok !== true) {
-          return fail(
-            upstreamFailureMessage(status, '取圖下載失敗'),
-            downloadError && downloadError.name ? String(downloadError.name) : undefined,
-            transportCauseOf(downloadError)
-          )
-        }
-        let bytes = null
-        try {
-          bytes = Buffer.from(await download.arrayBuffer())
-        } catch (error) {
-          bytes = null
-          downloadError = error
-        }
-        if (!bytes || bytes.length === 0) {
-          return fail(
-            upstreamFailureMessage(status, '取圖下載失敗'),
-            downloadError && downloadError.name ? String(downloadError.name) : undefined,
-            transportCauseOf(downloadError)
-          )
-        }
-        return { ok: true, bytes, status }
+        downloadError = error
       }
+      if (!download || download.ok !== true) {
+        return fail(
+          upstreamFailureMessage(status, '取圖下載失敗'),
+          downloadError && downloadError.name ? String(downloadError.name) : undefined,
+          transportCauseOf(downloadError)
+        )
+      }
+      let bytes = null
+      try {
+        bytes = Buffer.from(await download.arrayBuffer())
+      } catch (error) {
+        bytes = null
+        downloadError = error
+      }
+      if (!bytes || bytes.length === 0) {
+        return fail(
+          upstreamFailureMessage(status, '取圖下載失敗'),
+          downloadError && downloadError.name ? String(downloadError.name) : undefined,
+          transportCauseOf(downloadError)
+        )
+      }
+      return { ok: true, bytes, status }
     }
-    return fail(upstreamFailureMessage(status, `回包缺任務號（形狀＝${upstreamShapeOf(payload)}）`))
+    /* 两条取图路都不成立 ⇒ 诊断短语按档位取（`banana` 逐字既有「回包缺任務號」、
+       `qwen` 复用 `lib/aiEnhance.js` 的既有「回包缺圖片數據」），形状轮廓仍取既有单点。 */
+    return fail(upstreamFailureMessage(status, `${aiModelProfiles.missingImagePhrase(profile)}（形狀＝${upstreamShapeOf(payload)}）`))
   } catch (error) {
     const name = error && error.name ? String(error.name) : 'error'
     /* **网络类失败带同一 cause 串**（本单）：`transportCauseOf` 空串 ⇒ 括注与改动前逐字相等。 */
@@ -1332,11 +1353,12 @@ async function submitEnhanceTask(payload, identity, context) {
   if (unknown.length > 0) {
     return submitFailure(
       REASONS.INVALID_FIELD,
-      `載荷含未知欄位：${unknown.join('、')}（AI 修復提交入參封閉四鍵：image_id / seal_id / face_id / request_id；金額、prompt、size、resolution 一律由服務端給定）；本次零扣費、零寫入、未調上游。`,
+      `載荷含未知欄位：${unknown.join('、')}（AI 修復提交入參封閉五鍵：image_id / seal_id / face_id / request_id / model；金額、prompt、size、resolution 一律由服務端給定）；本次零扣費、零寫入、未調上游。`,
       false
     )
   }
-  const missing = SUBMIT_ALLOWED_KEYS.filter(
+  /* 必填面仍是**恰四键**（`model` 是可选档位键：缺位 / 空串 ⇒ 默认档，不进本判定）。 */
+  const missing = SUBMIT_REQUIRED_KEYS.filter(
     (key) => !Object.prototype.hasOwnProperty.call(payload, key) || text(payload[key]) === ''
   )
   if (missing.length > 0) {
@@ -1346,7 +1368,7 @@ async function submitEnhanceTask(payload, identity, context) {
       false
     )
   }
-  if (SUBMIT_ALLOWED_KEYS.some((key) => typeof payload[key] !== 'string')) {
+  if (SUBMIT_REQUIRED_KEYS.some((key) => typeof payload[key] !== 'string')) {
     return submitFailure(REASONS.INVALID_VALUE, '四鍵必須都是字符串；本次零扣費、零寫入、未調上游。', false)
   }
   const imageId = text(payload.image_id)
@@ -1360,6 +1382,13 @@ async function submitEnhanceTask(payload, identity, context) {
       false
     )
   }
+  /* ①′ 档位（`model`，本单新增第五键）：**缺位 / 空串 ⇒ 默认档 `banana`**；非字符串 ⇒
+     `INVALID_VALUE`；不在封闭两值集 ⇒ `INVALID_VALUE`（文案列出两个合法值）。
+     判定单点 ＝ `lib/aiModelProfiles.js::modelIdOf`（纯函数、零 I/O）；**全部早于任何读写 /
+     扣费 / 调上游** ⇒ 未知档位恒「零扣费、零写入、未调上游」。 */
+  const modelPick = aiModelProfiles.modelIdOf(payload.model)
+  if (modelPick.ok === false) return submitFailure(modelPick.reason, modelPick.message, false)
+  const modelId = modelPick.id
 
   const uid = text(identity && identity.uid)
   const taskId = taskIdOf(uid, requestId)
@@ -1428,16 +1457,18 @@ async function submitEnhanceTask(payload, identity, context) {
     )
   }
 
-  /* ④ 上游配置（缺 ⇒ `CONFIG_MISSING` ＋ 零扣费 —— 未预扣即拒）。 */
-  const aiUpstream = require('./aiUpstream.js')
+  /* ④ 档位解析（缺配置 ⇒ 结构化拒绝 ＋ 零扣费 —— 未预扣即拒）。**单点 ＝
+     `lib/aiModelProfiles.js::resolveProfile`**：`banana` 走既有加密配置行
+     （`resolveUpstreamSecret` 同一口径）、`qwen-image-3.0-pro` 走 `XIAI_QIANWEN_API_KEY`
+     （缺 / 空 ⇒ `CONFIG_MISSING`）；明文 key 只在服务端内部流转、永不进回包。 */
   stage = SUBMIT_STAGE.CONFIG
-  const upstreamOutcome = await budgeted(aiUpstream.resolveUpstreamSecret())
-  if (upstreamOutcome === BUDGET_EXPIRED) return overBudgetBeforeRow()
-  const upstream = upstreamOutcome
-  if (!upstream || upstream.ok === false) {
+  const profileOutcome = await budgeted(aiModelProfiles.resolveProfile(modelId))
+  if (profileOutcome === BUDGET_EXPIRED) return overBudgetBeforeRow()
+  const profile = profileOutcome
+  if (!profile || profile.ok === false) {
     return submitFailure(
-      (upstream && upstream.reason) || REASONS.CONFIG_MISSING,
-      `${(upstream && upstream.message) || 'AI 上游未配置'}；本次零扣費、零寫入、未調上游。`,
+      (profile && profile.reason) || REASONS.CONFIG_MISSING,
+      `${(profile && profile.message) || 'AI 上游未配置'}；本次零扣費、零寫入、未調上游。`,
       false
     )
   }
@@ -1453,6 +1484,8 @@ async function submitEnhanceTask(payload, identity, context) {
     source_image_id: imageId,
     seal_id: sealId,
     face_id: faceId,
+    /* 档位 id 逐字（本单 · 行字段面 19 → 20；**旧行缺该键一律按 `banana` 读、只读不回填**）。 */
+    model: modelId,
     status: TASK_STATUS.SUBMITTED,
     upstream_task_id: '',
     upstream_status: 0,
@@ -1497,6 +1530,7 @@ async function submitEnhanceTask(payload, identity, context) {
           source_image_id: imageId,
           seal_id: sealId,
           face_id: faceId,
+          model: modelId,
           upstream_status: Number(upstreamStatus) || 0,
           charge_balance_after: balance
         },
@@ -1602,7 +1636,7 @@ async function submitEnhanceTask(payload, identity, context) {
      同步进本层阶段游标 ⇒ 段墙钟掐在**取图下载**时，外层指纹也能报 `phase=DOWNLOAD`；
      表外字面值一律忽略（游标封闭在 `SUBMIT_STAGE`）。 */
   const postedOutcome = await budgeted(
-    submitUpstreamTask(upstream, imageDataUrl, (next) => {
+    submitUpstreamTask(profile, imageDataUrl, (next) => {
       if (next === SUBMIT_STAGE.POST || next === SUBMIT_STAGE.DOWNLOAD) stage = next
     })
   )
@@ -1743,6 +1777,8 @@ async function writeFailedTaskRow(taskId, base, reason, message, refunded, charg
     request_id: text(base.request_id),
     source_image_id: text(base.source_image_id),
     seal_id: text(base.seal_id),
+    /* 档位 id 逐字（行字段面 19 → 20；缺省回默认档 —— 本函数只由提交跳调用，`base.model` 恒在场）。 */
+    model: text(base.model) || aiModelProfiles.AI_MODEL_DEFAULT,
     face_id: text(base.face_id),
     status: TASK_STATUS.FAILED,
     upstream_task_id: '',
@@ -1878,13 +1914,16 @@ async function statusEnhanceTask(payload, identity, context) {
     )
   }
 
-  /* ⑤ 上游配置（缺 ⇒ `CONFIG_MISSING`；**不退款不改状态** —— 任务仍可重试，期限兜底）。 */
-  const aiUpstream = require('./aiUpstream.js')
-  const upstream = await aiUpstream.resolveUpstreamSecret()
-  if (!upstream || upstream.ok === false) {
+  /* ⑤ 档位解析（缺 ⇒ `CONFIG_MISSING`；**不退款不改状态** —— 任务仍可重试，期限兜底）。
+     单点 ＝ `aiModelProfiles.resolveProfile(行.model)`：**旧行缺 `model` 键 ⇒ 空串 ⇒ 默认档
+     `banana`**（只读、不回填），与本单改动前的 `resolveUpstreamSecret()` 逐字等价；
+     单查轮询协议只对 `images_edits`（异步入队）有意义 —— `qwen` 档在 submit 内即同步出图置
+     `READY`，行上不会有 `upstream_task_id`（第 ⑤ 步之前已按「缺少上游任務號」收口）。 */
+  const profile = await aiModelProfiles.resolveProfile(text(row.model))
+  if (!profile || profile.ok === false) {
     return statusFailure(
-      (upstream && upstream.reason) || REASONS.CONFIG_MISSING,
-      `${(upstream && upstream.message) || 'AI 上游未配置'}；本次未退款、未改狀態，可稍後重試。`,
+      (profile && profile.reason) || REASONS.CONFIG_MISSING,
+      `${(profile && profile.message) || 'AI 上游未配置'}；本次未退款、未改狀態，可稍後重試。`,
       false,
       current
     )
@@ -1900,7 +1939,7 @@ async function statusEnhanceTask(payload, identity, context) {
      （`reason` 仍取查询失败的既有值、**零新增**；文案前缀逐字保留、cause 诊断在场）。
      护栏口径注：单查每跳封顶 20 秒 ＋ 800ms 退避 ⇒ 两跳 ≤ 40.8 秒 < 45 秒 ⇒ 生产不可达，
      仅离线推时钟可触发；预算未尽一律走下面的「不退款不改状态」原口径。 */
-  const queried = await queryUpstreamTask(upstream, upstreamTaskId, remainingRoundBudgetMs(roundStartedAt))
+  const queried = await queryUpstreamTask(profile, upstreamTaskId, remainingRoundBudgetMs(roundStartedAt))
   if (!queried.ok) {
     if (remainingRoundBudgetMs(roundStartedAt) <= 0) {
       return await failTask(
@@ -2456,6 +2495,7 @@ module.exports = {
   TASK_DEADLINE_MS,
   REQUEST_ID_PATTERN,
   SUBMIT_ALLOWED_KEYS,
+  SUBMIT_REQUIRED_KEYS,
   STATUS_ALLOWED_KEYS,
   LIST_ALLOWED_KEYS,
   SUBMIT_SUCCESS_KEYS,
