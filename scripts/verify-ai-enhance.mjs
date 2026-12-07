@@ -1773,26 +1773,31 @@ const listOp = async (payload, identity) =>
 const kTaskFetchCalls = []
 const K_ENQUEUE_TASK_ID = 'up-k-async-0001'
 let kQueryState = 'pending'
-/* 本单：`qwen-image-3.0-pro`（协议 `images_generations`）的假回包 —— 直接回 `b64_json`
-   （PNG 魔数，供 `sniffImageMime` 认容器）；`banana`（协议 `images_edits`）仍回异步入队回执
-   （既有行为逐字不变）。请求体一并入读数（K11 断言体键面 / 档位）。 */
-const K_QWEN_PNG = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.from('k-qwen-fake-png-payload', 'utf8')
-])
-const K_QWEN_PNG_B64 = K_QWEN_PNG.toString('base64')
+/* 本单（冻结契约 v3）：`qwen-image-3.0-pro`（协议 `dashscope_multimodal`）的假回包 ——
+   DashScope 原生形态 `output.choices[0].message.content[0].image`，**只给 URL、不给 `b64_json`**
+   （⇒ 走既有 url 下载路）；`banana`（协议 `images_edits`）仍回异步入队回执
+   （既有行为逐字不变）。请求体一并入读数（K11 断言体结构 / 档位）。 */
 tasks.setTaskFetchProvider(async (url, init) => {
   const method = (init && init.method) || 'GET'
   kTaskFetchCalls.push({ url, method, body: init && init.body })
   if (method === 'POST') {
-    if (String(url).endsWith('/images/generations')) {
-      return { ok: true, status: 200, json: async () => ({ created: 1, data: [{ b64_json: K_QWEN_PNG_B64 }] }) }
+    if (String(url).endsWith('/api/v1/services/aigc/multimodal-generation/generation')) {
+      /* DashScope 原生 2xx 回包：只给图 URL（无 `b64_json` / 无 `task_id`）。 */
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ output: { choices: [{ message: { content: [{ image: PRODUCT_URL }] } }] }, usage: {} })
+      }
     }
     return {
       ok: true,
       status: 200,
       json: async () => ({ created: 1, data: [{ task_id: K_ENQUEUE_TASK_ID, status: 'pending', display_status: 'pending' }], usage: {} })
     }
+  }
+  /* 产物下载路（DashScope 回的图 URL ⇒ 固定产物字节 —— 与 `PRODUCT_BYTES` 逐字节同）。 */
+  if (String(url).indexOf('https://cdn.upstream.example/') === 0) {
+    return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(PRODUCT_BYTES).buffer }
   }
   return { ok: true, status: 200, json: async () => ({ status: kQueryState }) }
 })
@@ -2291,14 +2296,18 @@ let kSubmitReply = null
   })
 }
 
-/* ---------------- K11：`qwen-image-3.0-pro` 档端到端（本单新增；与 K4 同一套失败/退款/入册路径） ---------------- */
+/* ---------------- K11：`qwen-image-3.0-pro` 档端到端（DashScope 原生协议 · 冻结契约 v3） ---------------- */
 {
   const profiles = require(path.join(FN_DIR, 'lib/aiModelProfiles.js'))
   const previousKey = process.env.XIAI_QIANWEN_API_KEY
-  process.env.XIAI_QIANWEN_API_KEY = 'sk-offline-k11'
+  process.env.XIAI_QIANWEN_API_KEY = '«redacted:sk-…»'
   const chargesBefore = chargeSpy.calls
   const callsBefore = kTaskFetchCalls.length
+  const uploadsBefore = uploads.length
   const K_QWEN_RID = 'rid-k-qwen-0001'
+  /* DashScope 原生端点**逐字**（＝ 旧域名常量 `https:` ＋ `//` ＋ host 常量 ＋ 原生路径常量拼出；
+     该档**零 env base** —— OpenAI 兼容 `/images/generations` 在同一域名恒 404）。 */
+  const K11_URL = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation'
   const reply = await submitOp(
     { image_id: SRC_OK, seal_id: 's-1', face_id: 'f-1', request_id: K_QWEN_RID, model: profiles.AI_MODEL_QWEN },
     undefined,
@@ -2307,20 +2316,43 @@ let kSubmitReply = null
   const hops = kTaskFetchCalls.slice(callsBefore)
   const post = hops.find((hop) => hop.method === 'POST') || null
   const sent = post && post.body ? JSON.parse(post.body) : null
+  const message = sent && sent.input && Array.isArray(sent.input.messages) && sent.input.messages.length > 0 ? sent.input.messages[0] : null
+  const content = message && Array.isArray(message.content) ? message.content : null
+  const content0 = content && content.length > 0 && content[0] && typeof content[0] === 'object' ? content[0] : null
+  const content1 = content && content.length > 1 && content[1] && typeof content[1] === 'object' ? content[1] : null
+  const parameters = sent && sent.parameters && typeof sent.parameters === 'object' ? sent.parameters : null
+  const downloadHop = hops.find((hop) => hop.method === 'GET' && String(hop.url) === PRODUCT_URL) || null
+  const lastUpload = uploads.length > 0 ? uploads[uploads.length - 1] : null
   const row = taskRows().find((entry) => String(entry.request_id === undefined || entry.request_id === null ? '' : entry.request_id) === K_QWEN_RID) || null
+  const productRow = row && row.product_image_id ? fakeDb.bucketOf('xiai_images').get(row.product_image_id) : null
   const chargeRows = flowRowsOf(ADMIN_IDENTITY.uid).filter(
     (entry) => entry.kind === 'CHARGE' && entry.idem_key === `ai-enhance-${SRC_OK}-${K_QWEN_RID}`
   )
   try {
-    check('K11', '`qwen-image-3.0-pro` 档端到端（本单）：POST URL 逐字 `{百炼 compatible-mode v1}/images/generations`、请求体**恰六键** `model / prompt / image / size / n / response_format`（`size=1024x1024`、`n=1`、`response_format=b64_json`、`image` 为 `data:` URL）；取 `data[0].b64_json` 直接入册 ⇒ 回包仍**恰 5 键**且 `status=READY`（**零 `/tasks/` 单查** —— 该档不做异步）；任务行 `model` 逐字 ＝ 档位 id、扣金恰 10；全程只在上游调用处分叉（入册 / 扣费 / 回包键面与 `banana` 同一套）', {
+    check('K11', '`qwen-image-3.0-pro` 档端到端（DashScope 原生协议 · 冻结契约 v3）：POST URL **逐字** `https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation`（常量拼出、**零 env base**）；请求体**恰三键** `model / input / parameters`，`input.messages` 恰 1 条、该条恰两键 `role`（逐字 `user`）＋ `content`、`content[0]` 恰一键 `image`（**`data:` URL**）、`content[1]` 恰一键 `text`（逐字 ＝ `AI_ENHANCE_PROMPT`）；`parameters` 键面恰 `size / n / watermark / prompt_extend / enable_thinking`（`size` 逐字 `1024*1024` **星号**形态、`n=1`、`watermark` / `prompt_extend` / `enable_thinking` **逐字 false** —— 两个开关显式 false 才能落进 45 秒预算）；上游**只回 URL**（无 `b64_json`）⇒ 走既有 url 下载路（下载 URL 逐字 ＝ 回包图 URL、上传字节逐字 ＝ 下载字节）并成功入册（入册行 `sha256` 逐字 ＝ 产物字节摘要、`storage_key` 以 `.png` 结尾）⇒ 回包仍**恰 5 键**且 `status=READY`（**零 `/tasks/` 单查** —— 该档不认 `task_id`）；任务行 `model` 逐字 ＝ 档位 id、扣金恰 10；全程只在上游调用处分叉（入册 / 扣费 / 回包键面与 `banana` 同一套）', {
       postCount: 1,
-      url: `${profiles.QWEN_BASE_URL}/images/generations`,
-      bodyKeys: ['image', 'model', 'n', 'prompt', 'response_format', 'size'],
+      url: K11_URL,
+      bodyKeys: ['input', 'model', 'parameters'],
       model: 'qwen-image-3.0-pro',
-      size: '1024x1024',
-      n: 1,
-      responseFormat: 'b64_json',
+      messageCount: 1,
+      messageRole: 'user',
+      messageKeys: ['content', 'role'],
+      contentCount: 2,
+      content0Keys: ['image'],
       imageIsDataUrl: true,
+      content1Keys: ['text'],
+      textVerbatim: true,
+      parameterKeys: ['enable_thinking', 'n', 'prompt_extend', 'size', 'watermark'],
+      size: '1024*1024',
+      n: 1,
+      watermark: false,
+      promptExtend: false,
+      enableThinking: false,
+      downloadUrl: PRODUCT_URL,
+      uploadsDelta: 1,
+      uploadedBytesEqual: true,
+      productRowShaMatches: true,
+      productRowKeyExt: 'png',
       replyKeys: 'charge,ok,source_image_id,status,task_id',
       status: 'READY',
       taskQueries: 0,
@@ -2333,10 +2365,25 @@ let kSubmitReply = null
       url: post ? String(post.url) : '',
       bodyKeys: sent ? Object.keys(sent).sort() : null,
       model: sent ? sent.model : null,
-      size: sent ? sent.size : null,
-      n: sent ? sent.n : null,
-      responseFormat: sent ? sent.response_format : null,
-      imageIsDataUrl: !!(sent && typeof sent.image === 'string' && sent.image.startsWith('data:')),
+      messageCount: sent && sent.input && Array.isArray(sent.input.messages) ? sent.input.messages.length : null,
+      messageRole: message ? message.role : null,
+      messageKeys: message ? Object.keys(message).sort() : null,
+      contentCount: content ? content.length : null,
+      content0Keys: content0 ? Object.keys(content0).sort() : null,
+      imageIsDataUrl: !!(content0 && typeof content0.image === 'string' && content0.image.startsWith('data:')),
+      content1Keys: content1 ? Object.keys(content1).sort() : null,
+      textVerbatim: !!(content1 && content1.text === aiEnhancePrompt.AI_ENHANCE_PROMPT),
+      parameterKeys: parameters ? Object.keys(parameters).sort() : null,
+      size: parameters ? parameters.size : null,
+      n: parameters ? parameters.n : null,
+      watermark: parameters ? parameters.watermark : null,
+      promptExtend: parameters ? parameters.prompt_extend : null,
+      enableThinking: parameters ? parameters.enable_thinking : null,
+      downloadUrl: downloadHop ? String(downloadHop.url) : '',
+      uploadsDelta: uploads.length - uploadsBefore,
+      uploadedBytesEqual: !!(lastUpload && Buffer.compare(lastUpload.bytes, PRODUCT_BYTES) === 0),
+      productRowShaMatches: !!(productRow && productRow.sha256 === sha256Hex(PRODUCT_BYTES)),
+      productRowKeyExt: productRow && typeof productRow.storage_key === 'string' ? String(productRow.storage_key).split('.').pop() : null,
       replyKeys: shapeOf(reply),
       status: reply.status,
       taskQueries: hops.filter((hop) => hop.method === 'GET' && String(hop.url).indexOf('/tasks/') !== -1).length,
@@ -2350,7 +2397,7 @@ let kSubmitReply = null
     if (previousKey === undefined) delete process.env.XIAI_QIANWEN_API_KEY
     else process.env.XIAI_QIANWEN_API_KEY = previousKey
   }
-  console.log(JSON.stringify({ id: 'K11.readout', chargeDelta: chargeSpy.calls - chargesBefore }))
+  console.log(JSON.stringify({ id: 'K11.readout', chargeDelta: chargeSpy.calls - chargesBefore, productRowSha: productRow && productRow.sha256, productSha: sha256Hex(PRODUCT_BYTES) }))
 }
 
 /* ---------------- K12：banana 档异步主路请求体逐字（本单 P3-a） ---------------- */
@@ -2361,7 +2408,7 @@ let kSubmitReply = null
   const hops = kTaskFetchCalls.slice(callsBefore)
   const post = hops.find((hop) => hop.method === 'POST') || null
   const sent = post && post.body ? JSON.parse(post.body) : null
-  check('K12', 'banana 档异步主路请求体逐字（本单 P3-a）：POST URL **以 `/images/edits` 结尾**（且不打百炼端点）、体**恰五键** `{model, prompt, size, resolution, image}`、`size` 逐字 `1:1`、`resolution` 逐字 `1K`、**无 `n` / 无 `response_format`**（那两键只属 qwen 档）；回包仍恰 5 键、`status=SUBMITTED`（异步入队形态未破）', {
+  check('K12', 'banana 档异步主路请求体逐字（本单 P3-a）：POST URL **以 `/images/edits` 结尾**（且不打百炼端点）、体**恰五键** `{model, prompt, size, resolution, image}`、`size` 逐字 `1:1`、`resolution` 逐字 `1K`、**无 `n` / 无 `response_format`**（那两键属 OpenAI 兼容形态；qwen 档已改走 DashScope 原生 `input` / `parameters`）；回包仍恰 5 键、`status=SUBMITTED`（异步入队形态未破）', {
     postCount: 1,
     urlEndsWithEdits: true,
     notQwenHost: true,
@@ -2442,8 +2489,9 @@ let kSubmitReply = null
   })
 }
 
-/* ---------------- K14：qwen 档缺 env 负对照（本单 P3-c） ---------------- */
+/* ---------------- K14：qwen 档缺 `XIAI_QIANWEN_API_KEY` 负对照（该档唯一 env · 冻结契约 v3） ---------------- */
 {
+  const { readdirSync, readFileSync } = require('node:fs')
   const savedKey = process.env.XIAI_QIANWEN_API_KEY
   delete process.env.XIAI_QIANWEN_API_KEY
   const chargesBefore = chargeSpy.calls
@@ -2461,10 +2509,21 @@ let kSubmitReply = null
     if (savedKey === undefined) delete process.env.XIAI_QIANWEN_API_KEY
     else process.env.XIAI_QIANWEN_API_KEY = savedKey
   }
-  check('K14', 'qwen 档缺 env 负对照（本单 P3-c）：`XIAI_QIANWEN_API_KEY` 缺 ⇒ submit 回 `{ok:false, reason:`CONFIG_MISSING`, …}` **恰 4 键**、`refunded:false`，且**零扣费、零任务行、零写入、零上游调用**（值域门与配置门都先于一切读写）', {
+  /* 静态：该档**零 base env** —— `lib/*.js` 内 `XIAI_QIANWEN_BASE_URL` 字面恰 0。 */
+  const baseEnvHits = readdirSync(path.join(FN_DIR, 'lib'))
+    .filter((name) => name.endsWith('.js'))
+    .reduce(
+      (sum, name) => sum + (readFileSync(path.join(FN_DIR, 'lib', name), 'utf8').split('XIAI_QIANWEN_BASE_URL').length - 1),
+      0
+    )
+  const message = reply && typeof reply.message === 'string' ? reply.message : ''
+  check('K14', 'qwen 档缺 env 负对照（该档**唯一** env · 冻结契约 v3）：`XIAI_QIANWEN_API_KEY` 缺 ⇒ submit 回 `{ok:false, reason:`CONFIG_MISSING`, …}` **恰 4 键**、`refunded:false`、文案**点名 `XIAI_QIANWEN_API_KEY`** 且带「零扣費、零寫入、未調上游」；`lib/*.js` 内 `XIAI_QIANWEN_BASE_URL` 字面**恰 0**（**无 base env**）；全程**零扣费、零任务行、零写入、零上游调用**（值域门与配置门都先于一切读写）', {
     reason: 'CONFIG_MISSING',
     keys: 'message,ok,reason,refunded',
     refunded: false,
+    namesKeyEnv: true,
+    zeroWriteNote: true,
+    baseEnvLiterals: 0,
     zeroCharge: true,
     zeroTaskRows: true,
     zeroTaskWrites: true,
@@ -2473,6 +2532,9 @@ let kSubmitReply = null
     reason: reply && reply.reason,
     keys: reply ? shapeOf(reply) : null,
     refunded: reply && reply.refunded,
+    namesKeyEnv: message.indexOf('XIAI_QIANWEN_API_KEY') !== -1,
+    zeroWriteNote: message.indexOf('零扣費') !== -1 && message.indexOf('零寫入') !== -1 && message.indexOf('未調上游') !== -1,
+    baseEnvLiterals: baseEnvHits,
     zeroCharge: chargeSpy.calls === chargesBefore,
     zeroTaskRows: taskRows().length === rowsBefore,
     zeroTaskWrites: taskSetCalls() === writesBefore,

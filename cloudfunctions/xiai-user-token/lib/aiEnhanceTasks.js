@@ -800,9 +800,13 @@ function taskErrorOf(parsed) {
  *     ⇒ 回 `{ok:true, task_id}`（**不轮询**）、`b64_json` / `url` ＝ **同步回图的老形态**
  *     ⇒ 回 `{ok:true, bytes}`（调用方在 submit 内直接完成入库并置 `READY`）、
  *     `data[0].url` ＝ 下载路（相位换 `DOWNLOAD`）；
- *   · `images_generations`（`qwen-image-3.0-pro`）：`POST {base}/images/generations`，体
- *     `{model, prompt, image, size:'1024x1024', n:1, response_format:'b64_json'}`；取图
- *     **优先** `data[0].b64_json`（base64 解码）→ 兼容 `data[0].url` 下载 → 两者皆无 ⇒
+ *   · `dashscope_multimodal`（`qwen-image-3.0-pro`，DashScope 原生协议）：`POST
+ *     {base}/api/v1/services/aigc/multimodal-generation/generation`，体
+ *     `{model, input:{messages:[{role:'user', content:[{image}, {text}]}]}, parameters:{size:'1024*1024',
+ *     n:1, watermark:false, prompt_extend:false, enable_thinking:false}}`（**`size` 星号形态、
+ *     两个开关显式 false**）；取图取 `output.choices[0].message.content[]` 里首个带非空 `image`
+ *     的元素 ⇒ `url` 下载（回落 `output.results[0].url`）⇒ 调用方在 submit 内直接完成入库并置
+ *     `READY`，**不认 `task_id`、不走 `/tasks/` 单查**；`output` 里取不到任何图字段 ⇒
  *     复用既有「回包缺圖片數據（形狀＝…）」诊断短语；
  *   · 两条都没有 / 非 2xx / 超时 / 网络错 ⇒ `{ok:false, reason: UPSTREAM_ERROR, message}`。
  * 明文 key 永不进回包、不打印。
@@ -868,10 +872,11 @@ async function submitUpstreamTask(profile, imageDataUrl, onStage) {
       return fail(upstreamFailureMessage(status, upstreamDetailOf(raw)))
     }
     const payload = await response.json()
-    /* **取图相位（协议适配点 · 唯一分叉点之二）**：`data[0]` 的字段判定一律取
+    /* **取图相位（协议适配点 · 唯一分叉点之二）**：字段判定一律取
        `aiModelProfiles.readImageOutcome` —— `banana`（`images_edits`）＝ `task_id` → `b64_json`
-       → `url`（**行为逐字不变**）；`qwen`（`images_generations`）＝ `b64_json` → `url`（不认
-       `task_id`）。本函数只按 `kind` 分流，**零第二套字段判定**。 */
+       → `url`（**行为逐字不变**）；`qwen`（`dashscope_multimodal`）＝ 只看 `output`
+       （`choices[*].message.content[]` 的 `image` → 回落 `results[0].url`，不认 `task_id` /
+       `data[0]` / `b64_json`）。本函数只按 `kind` 分流，**零第二套字段判定**。 */
     const outcome = aiModelProfiles.readImageOutcome(payload, profile)
     if (outcome.kind === 'task') return { ok: true, task_id: outcome.task_id, status }
     if (outcome.kind === 'bytes') return { ok: true, bytes: outcome.bytes, status }

@@ -17,13 +17,19 @@
  *     （**明文 key 永不进回包、不打印、不日志**）；协议 `images_edits` ⇒ `POST {base}/images/edits`，
  *     体**逐字** `{model, prompt, size:'1:1', resolution:'1K', image}`（`size` / `resolution` 复用
  *     `lib/aiEnhance.js` 的导出常量，不另立数值）—— **行为与本单改动前逐字不变**。
- *  ② `qwen-image-3.0-pro`（阿里云百炼）：`base_url` ＝ 百炼 **compatible-mode v1**（域名按静态门
- *     D4 拼法：scheme 常量 ＋ `//` ＋ host 常量 ＋ 路径常量拼出，**源码内零整串 URL 字面值**）；
+ *  ② `qwen-image-3.0-pro`（阿里云百炼 · **DashScope 原生协议**）：`base_url` ＝ 百炼旧域名
+ *     （**域名按静态门 D4 拼法**：scheme 常量 ＋ `//` ＋ host 常量拼出，**源码内零整串 URL 字面值**；
+ *     实测该域名的 OpenAI 兼容 `/images/generations` 恒 404，故本档**改走原生端点**）；
  *     `model` 逐字 `qwen-image-3.0-pro`；`key` 取环境变量 `XIAI_QIANWEN_API_KEY`
- *     （**缺 / 空 ⇒ `CONFIG_MISSING` 结构化拒绝、零扣费**）；协议 `images_generations` ⇒
- *     `POST {base}/images/generations`，体 `{model, prompt, image, size:'1024x1024', n:1,
- *     response_format:'b64_json'}`；取图**优先** `data[0].b64_json`（base64 解码）、**兼容**
- *     `data[0].url` 下载，两者皆无 ⇒ 复用既有「回包缺圖片數據（形狀＝…）」诊断文案。
+ *     （**缺 / 空 ⇒ `CONFIG_MISSING` 结构化拒绝、零扣费** —— 该档**只此一个** env，无任何 base env）；
+ *     协议 `dashscope_multimodal` ⇒ `POST {base}/api/v1/services/aigc/multimodal-generation/generation`，
+ *     体 `{model, input:{messages:[{role:'user', content:[{image:<dataUrl>}, {text:<prompt>}]}]},
+ *     parameters:{size:'1024*1024', n:1, watermark:false, prompt_extend:false, enable_thinking:false}}`
+ *     （**`size` 用星号**、`prompt_extend` / `enable_thinking` **显式 false** —— 实测关掉这两项
+ *     把耗时从 179.5 秒压到 8.4 秒，是能否落进 45 秒提交预算的关键）；取图取
+ *     `output.choices[0].message.content[]` 中首个带非空 `image` 的元素 ⇒ `url` 下载，
+ *     回落 `output.results[0].url`，再无 ⇒ 复用既有「回包缺圖片數據（形狀＝…）」诊断文案；
+ *     该档**不认 `task_id`、不走 `/tasks/` 单查**（账号不支持异步，实测 403）。
  *  ③ `timeout_ms` **按档位给出（语义留出）**：qwen 暂与 banana 同用提交段上游 POST 预算
  *     45 秒（调用点仍取 `min(profile.timeout_ms, 提交段 POST 预算)`）；qwen 改异步任务是
  *     **下一单**，本单不做。
@@ -58,27 +64,33 @@ const AI_MODEL_DEFAULT = AI_MODEL_BANANA
 
 /** 协议词（**恰 2 值**；`protocol` 只允许这两个字面值）。 */
 const PROTOCOL_IMAGES_EDITS = 'images_edits'
-const PROTOCOL_IMAGES_GENERATIONS = 'images_generations'
+const PROTOCOL_DASHSCOPE_MULTIMODAL = 'dashscope_multimodal'
 
 /**
- * `qwen-image-3.0-pro` 的上游根地址（百炼 **compatible-mode v1**）。
- * **域名按静态门 D4 拼法**：scheme 常量 ＋ `//` ＋ host 常量 ＋ 路径常量 —— 源码内**零整串
- * URL 字面值**（与 `lib/aiUpstream.js` 的 `URL_PROTOCOL_PREFIX` 同一把尺）。
+ * `qwen-image-3.0-pro`（DashScope 原生协议）的**上游根地址**（百炼旧域名根，**不含任何 API 路径**）。
+ * **域名按静态门 D4 拼法**：scheme 常量 ＋ `//` ＋ host 常量 —— 源码内**零整串 URL 字面值**
+ * （与 `lib/aiUpstream.js` 的 `URL_PROTOCOL_PREFIX` 同一把尺）。
+ * **零 env base**：官方文档与生产实测一致 —— OpenAI 兼容 `/images/generations` 在该域名恒 404、
+ * 业务空间域名对这把 key 回 403，故本档只认这里的常量基址 ＋ 下面登记的原生路径。
  */
 const URL_SCHEME_HTTPS = 'https:'
 const URL_PROTOCOL_PREFIX = `${URL_SCHEME_HTTPS}//`
 const QWEN_HOST = 'dashscope.aliyuncs.com'
-const QWEN_BASE_PATH = '/compatible-mode/v1'
-const QWEN_BASE_URL = `${URL_PROTOCOL_PREFIX}${QWEN_HOST}${QWEN_BASE_PATH}`
+const QWEN_BASE_URL = `${URL_PROTOCOL_PREFIX}${QWEN_HOST}`
 
-/** qwen 档的金鑰环境变量名（**只登记名字，本文件不写值**）。 */
+/** qwen 档的金鑰环境变量名（**只登记名字，本文件不写值**；该档唯一 env）。 */
 const QWEN_API_KEY_ENV = 'XIAI_QIANWEN_API_KEY'
 
-/** qwen 档请求体的固定值（逐字＝冻结契约 ③）。 */
+/** qwen 档原生端点路径（**唯一登记点**；调用点零字面拼接）。 */
+const QWEN_GENERATIONS_PATH = '/api/v1/services/aigc/multimodal-generation/generation'
+
+/** qwen 档请求体的固定值（逐字＝冻结契约 ②：`size` **星号**、两个开关**显式 false**）。 */
 const QWEN_MODEL = AI_MODEL_QWEN
-const QWEN_SIZE = '1024x1024'
+const QWEN_SIZE = '1024*1024'
 const QWEN_N = 1
-const QWEN_RESPONSE_FORMAT = 'b64_json'
+const QWEN_WATERMARK = false
+const QWEN_PROMPT_EXTEND = false
+const QWEN_ENABLE_THINKING = false
 
 /** qwen 档 per-profile 超时（**语义留出**）：取 `aiUpstream` 的同一缺省值；提交段仍由调用点
  *  的 `min(profile.timeout_ms, 提交段 POST 预算 45 秒)` 封顶 ⇒ 两档位当前同用 45 秒。 */
@@ -87,14 +99,14 @@ const QWEN_TIMEOUT_MS = aiUpstream.TIMEOUT_DEFAULT_MS
 /** 两个协议的取图 URL 后缀（**只在此登记**；调用点零字面拼接）。 */
 const PROTOCOL_PATHS = Object.freeze({
   [PROTOCOL_IMAGES_EDITS]: '/images/edits',
-  [PROTOCOL_IMAGES_GENERATIONS]: '/images/generations'
+  [PROTOCOL_DASHSCOPE_MULTIMODAL]: QWEN_GENERATIONS_PATH
 })
 
 /** 「取不到图」诊断短语（**零新增字面值**：`banana` 沿用既有「回包缺任務號」、
  *  `qwen` 复用 `lib/aiEnhance.js` 的既有「回包缺圖片數據」—— 形状轮廓由调用方拼）。 */
 const MISSING_IMAGE_PHRASES = Object.freeze({
   [PROTOCOL_IMAGES_EDITS]: '回包缺任務號',
-  [PROTOCOL_IMAGES_GENERATIONS]: '回包缺圖片數據'
+  [PROTOCOL_DASHSCOPE_MULTIMODAL]: '回包缺圖片數據'
 })
 
 /* --------------------------------------------------------------------------- *
@@ -155,7 +167,8 @@ function readQwenKey(env) {
  *
  * · `banana` ⇒ `lib/aiUpstream.js::resolveUpstreamSecret`（缺 env / 缺配置行 / 密文不可解
  *   ⇒ 其既有 `CONFIG_MISSING` / `STORAGE_UNAVAILABLE` 原样透传、**零扣费**）；
- * · `qwen-image-3.0-pro` ⇒ 读 `XIAI_QIANWEN_API_KEY`，**缺 / 空 ⇒ `CONFIG_MISSING`（零扣费）**；
+ * · `qwen-image-3.0-pro` ⇒ 读 `XIAI_QIANWEN_API_KEY`（**该档唯一 env**），**缺 / 空 ⇒
+ *   `CONFIG_MISSING`（零扣费）**；`base_url` ＝ 本文件常量（D4 拼法）、协议 `dashscope_multimodal`；
  * · `id` 非法 ⇒ `modelIdOf` 的结构化拒绝。
  * @param {*} id 档位 id（缺位 ⇒ 默认 `banana`）
  * @param {object} [env] 环境（缺省 `process.env`；离线自检可注入以模拟缺金鑰）
@@ -190,7 +203,7 @@ async function resolveProfile(id, env) {
   return {
     ok: true,
     id: AI_MODEL_QWEN,
-    protocol: PROTOCOL_IMAGES_GENERATIONS,
+    protocol: PROTOCOL_DASHSCOPE_MULTIMODAL,
     base_url: QWEN_BASE_URL,
     model: QWEN_MODEL,
     key,
@@ -206,8 +219,11 @@ async function resolveProfile(id, env) {
  * **上游请求**（协议适配点之一；零 I/O）：按 `profile.protocol` 给出 URL 与请求体。
  *  · `images_edits` ⇒ `{base}/images/edits`，体逐字
  *    `{model, prompt, size:'1:1', resolution:'1K', image}`（与本单改动前逐字同）；
- *  · `images_generations` ⇒ `{base}/images/generations`，体
- *    `{model, prompt, image, size:'1024x1024', n:1, response_format:'b64_json'}`。
+ *  · `dashscope_multimodal` ⇒ `{base}/api/v1/services/aigc/multimodal-generation/generation`，体
+ *    `{model, input:{messages:[{role:'user', content:[{image:<dataUrl>}, {text:<prompt>}]}]},
+ *    parameters:{size:'1024*1024', n:1, watermark:false, prompt_extend:false, enable_thinking:false}}`
+ *    （**`size` 星号形态**；`prompt_extend` / `enable_thinking` **必须显式 false** —— 实测关掉
+ *    把耗时 179.5 秒 → 8.4 秒，是落进 45 秒提交预算的关键）。
  * @param {{protocol:string, base_url:string, model:string}} profile 已解析档位
  * @param {{prompt:string, imageDataUrl:string}} params `prompt`（单点 `AI_ENHANCE_PROMPT`）与输入图 `data:` URL
  * @returns {{url:string, body:string}}
@@ -216,19 +232,24 @@ function buildUpstreamRequest(profile, params) {
   const base = text(profile && profile.base_url).replace(/\/+$/, '')
   const prompt = text(params && params.prompt)
   const image = text(params && params.imageDataUrl)
-  const protocol = profile && profile.protocol === PROTOCOL_IMAGES_GENERATIONS
-    ? PROTOCOL_IMAGES_GENERATIONS
+  const protocol = profile && profile.protocol === PROTOCOL_DASHSCOPE_MULTIMODAL
+    ? PROTOCOL_DASHSCOPE_MULTIMODAL
     : PROTOCOL_IMAGES_EDITS
-  if (protocol === PROTOCOL_IMAGES_GENERATIONS) {
+  if (protocol === PROTOCOL_DASHSCOPE_MULTIMODAL) {
     return {
-      url: `${base}${PROTOCOL_PATHS[PROTOCOL_IMAGES_GENERATIONS]}`,
+      url: `${base}${PROTOCOL_PATHS[PROTOCOL_DASHSCOPE_MULTIMODAL]}`,
       body: JSON.stringify({
         model: text(profile.model),
-        prompt,
-        image,
-        size: QWEN_SIZE,
-        n: QWEN_N,
-        response_format: QWEN_RESPONSE_FORMAT
+        input: {
+          messages: [{ role: 'user', content: [{ image }, { text: prompt }] }]
+        },
+        parameters: {
+          size: QWEN_SIZE,
+          n: QWEN_N,
+          watermark: QWEN_WATERMARK,
+          prompt_extend: QWEN_PROMPT_EXTEND,
+          enable_thinking: QWEN_ENABLE_THINKING
+        }
       })
     }
   }
@@ -246,22 +267,45 @@ function buildUpstreamRequest(profile, params) {
 
 /**
  * **回包取图相位**（协议适配点之二；零 I/O —— 下载由调用方按既有相位机制做）。
- * 判定只看 `data[0]`（与既有实现同一把尺）：
- *  · `images_edits`（`banana`，**行为逐字不变**）：`task_id` ＝ 异步入队回执 → `b64_json`
- *    （解码后空字节 ⇒ `empty`）→ `url` → `none`；
- *  · `images_generations`（`qwen`）：**不认 `task_id`**（本单不做异步），`b64_json` → `url` → `none`。
+ *  · `images_edits`（`banana`，**行为逐字不变**）：只看 `data[0]`，`task_id` ＝ 异步入队回执 →
+ *    `b64_json`（解码后空字节 ⇒ `empty`）→ `url` → `none`；
+ *  · `dashscope_multimodal`（`qwen`，**只看 `output`**）：`output.choices[*].message.content[]`
+ *    首个带**非空** `image` 的元素 ⇒ `{kind:'url'}`（交既有 url 下载路）→ 回落
+ *    `output.results[0].url` → `none`；**不认 `task_id`、不认 `data[0]` / `b64_json`**
+ *    （该档不走 `/tasks/` 单查 —— 账号不支持异步，实测 403）。
  * @param {*} payload 上游 2xx 回包
  * @param {{protocol:string}} profile 已解析档位
  * @returns {{kind:'task', task_id:string}|{kind:'bytes', bytes:Buffer}|{kind:'empty'}
  *          |{kind:'url', url:string}|{kind:'none'}}
  */
 function readImageOutcome(payload, profile) {
+  if (profile && profile.protocol === PROTOCOL_DASHSCOPE_MULTIMODAL) {
+    const output = payload && typeof payload.output === 'object' && payload.output !== null ? payload.output : null
+    const choices = output && Array.isArray(output.choices) ? output.choices : null
+    if (choices) {
+      for (const choice of choices) {
+        const content = choice && choice.message && Array.isArray(choice.message.content)
+          ? choice.message.content
+          : null
+        if (!content) continue
+        for (const item of content) {
+          if (!item || typeof item !== 'object') continue
+          const url = typeof item.image === 'string' ? text(item.image) : ''
+          if (url !== '') return { kind: 'url', url }
+        }
+      }
+    }
+    const results = output && Array.isArray(output.results) ? output.results : null
+    if (results && results.length > 0 && results[0] && typeof results[0] === 'object') {
+      const fallback = typeof results[0].url === 'string' ? text(results[0].url) : ''
+      if (fallback !== '') return { kind: 'url', url: fallback }
+    }
+    return { kind: 'none' }
+  }
   const first = payload && Array.isArray(payload.data) && payload.data.length > 0 ? payload.data[0] : null
   if (!first || typeof first !== 'object') return { kind: 'none' }
-  if (!profile || profile.protocol !== PROTOCOL_IMAGES_GENERATIONS) {
-    const taskId = text(first.task_id)
-    if (taskId !== '') return { kind: 'task', task_id: taskId }
-  }
+  const taskId = text(first.task_id)
+  if (taskId !== '') return { kind: 'task', task_id: taskId }
   if (typeof first.b64_json === 'string' && first.b64_json !== '') {
     const bytes = Buffer.from(first.b64_json, 'base64')
     if (bytes.length > 0) return { kind: 'bytes', bytes }
@@ -289,7 +333,7 @@ module.exports = {
   AI_MODEL_IDS,
   AI_MODEL_DEFAULT,
   PROTOCOL_IMAGES_EDITS,
-  PROTOCOL_IMAGES_GENERATIONS,
+  PROTOCOL_DASHSCOPE_MULTIMODAL,
   QWEN_API_KEY_ENV,
   QWEN_BASE_URL,
   QWEN_TIMEOUT_MS,
