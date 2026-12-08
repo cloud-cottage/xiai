@@ -493,6 +493,17 @@ check('A7', '档位常量（本单）：**e** 下拉默认档 —— 服务层 `
   viewIdLiterals: countOf(viewSrc, "'banana'") + countOf(viewSrc, "'qwen-image-3.0-pro'")
 })
 
+/* ------------------------- A8：候選行镜像通道（v1.158） ------------------------- */
+const svcCode = serviceSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+const readoutBlock = (/const STATUS_READOUT_KEYS = Object\.freeze\(\[([\s\S]*?)\]\)/.exec(svcCode) || [])[1] || ''
+check('A8', '候選影像行镜像（v1.158）：服务层 `STATUS_READOUT_KEYS` 白名单**含 `row`**（否则服务端给了也被剥掉）＋ `successOf` 仍调 `mirrorCandidateRow(gate.row)`（既有镜像入口，不改写）', {
+  readoutHasRow: true,
+  mirrorCallFromGate: true
+}, {
+  readoutHasRow: /'row'/.test(readoutBlock),
+  mirrorCallFromGate: (svcCode.match(/mirrorCandidateRow\(gate\.row\)/g) || []).length === 1
+})
+
 /* --------------------------------- B 不可动项 ---------------------------- */
 section('B', '不可动项：admin 12 值 / ADMIN_GATES 11 门 / canAiEnhanceFace 门后仍紧跟 btn--admin / 弹窗与 openAiEnhance 零改 / 标题栏其余四枚按钮一枚不少')
 

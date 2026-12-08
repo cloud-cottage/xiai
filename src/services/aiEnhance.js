@@ -30,8 +30,8 @@
  *     `banana`，非字符串 / 不在封閉兩值集 ⇒ 服務端 `INVALID_VALUE`（零扣費、零寫入、未調上游））；成功**恰五鍵** `ok / task_id / status / source_image_id /
  *     charge{amount,balance}`；失敗**恰四鍵** `ok / reason / message / refunded`。
  *     `ai-enhance-status` 載荷**封閉一鍵** `task_id`；`RUNNING` **恰四鍵** `ok / task_id /
- *     status / upstream_status`；`READY` **恰六鍵** `ok / task_id / status / image_id /
- *     preview{mime,sha256} / charge{amount,balance}`；`FAILED` **恰五鍵** `ok:false / reason /
+ *     status / upstream_status`；`READY` **恰七鍵** `ok / task_id / status / image_id /
+ *     preview{mime,sha256} / charge{amount,balance} / row{候選影像行本體；讀不到值 null}`（v1.158）；`FAILED` **恰五鍵** `ok:false / reason /
  *     message / refunded / status`。
  *     `ai-enhance-list` 載荷**封閉一鍵** `face_id`；回包**恰兩鍵** `ok / rows`，每行**恰六鍵**
  *     `task_id / status / image_id / source_image_id / created_at / error_message`。
@@ -222,7 +222,11 @@ const STATUS_READOUT_KEYS = Object.freeze([
   'upstream_status',
   'image_id',
   'preview',
-  'charge'
+  'charge',
+  /* **候選影像行本体（v1.158）**：`READY` 回包第七键。additive 透传 ⇒ `successOf` 的
+     `mirrorCandidateRow(gate.row)` 才能把它 upsert 进云端快照内存缓存，右格立即出图；
+     不放行的话服务端给了也会被白名单剥掉，只能靠整轮 `retryDataSource()` 兜底（重、常失败）。 */
+  'row'
 ])
 
 /** **`ai-enhance-list` 回包的非信封鍵**（＝ 凍結契約「恰兩鍵」去掉 `ok`）。 */

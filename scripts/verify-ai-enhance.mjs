@@ -2108,11 +2108,12 @@ let kSubmitReply = null
   const absent = await statusOp({ task_id: 'aiet-k-no-such-task' })
 
   const terminalUpstream = kTaskFetchCalls.length - upstreamBefore - 1 /* RUNNING 那一发单查 */ 
-  check('K6', 'status 按状态收窄：`RUNNING` **恰 4 键** `ok/task_id/status/upstream_status`（行被置 RUNNING）；`READY` **恰 6 键** `ok/task_id/status/image_id/preview/charge`（`preview` 恰 `mime/sha256`、`charge` 恰 `amount/balance`）；`FAILED` **恰 5 键** `ok/reason/message/refunded/status`；任务不存在 ⇒ `INVALID_VALUE` 且仍恰 5 键；**READY / FAILED / 不存在三发零上游、全程零扣费**（终态只回放）', {
+  check('K6', 'status 按状态收窄：`RUNNING` **恰 4 键** `ok/task_id/status/upstream_status`（行被置 RUNNING）；`READY` **恰 7 键** `ok/task_id/status/image_id/preview/charge/row`（`preview` 恰 `mime/sha256`、`charge` 恰 `amount/balance`、`row` ＝ 候选影像行本体 —— v1.158）；`FAILED` **恰 5 键** `ok/reason/message/refunded/status`；任务不存在 ⇒ `INVALID_VALUE` 且仍恰 5 键；**READY / FAILED / 不存在三发零上游、全程零扣费**（终态只回放）', {
     runningKeys: 'ok,status,task_id,upstream_status',
     runningStatus: 'RUNNING',
     runningRowStatus: 'RUNNING',
-    readyKeys: 'charge,image_id,ok,preview,status,task_id',
+    readyKeys: 'charge,image_id,ok,preview,row,status,task_id',
+    readyRowOk: true,
     readyStatus: 'READY',
     readyPreviewKeys: ['mime', 'sha256'],
     readyChargeKeys: ['amount', 'balance'],
@@ -2130,6 +2131,7 @@ let kSubmitReply = null
     runningStatus: running.status,
     runningRowStatus: runningRow && runningRow.status,
     readyKeys: shapeOf(ready),
+    readyRowOk: !!(ready.row && typeof ready.row === 'object' && ready.row.id === SRC_OK && ready.row.storage === 'server' && /^[0-9a-f]{64}$/.test(String(ready.row.sha256 || ''))),
     readyStatus: ready.status,
     readyPreviewKeys: ready.preview && typeof ready.preview === 'object' ? Object.keys(ready.preview).sort() : null,
     readyChargeKeys: ready.charge && typeof ready.charge === 'object' ? Object.keys(ready.charge).sort() : null,
@@ -2556,6 +2558,50 @@ let kSubmitReply = null
   }, {
     files: hits.map((entry) => entry.name),
     total: hits.reduce((sum, entry) => sum + entry.count, 0)
+  })
+}
+
+/* ---------------- K16：READY 行读不到 ⇒ `row` 键仍在、值 `null`（v1.158） ---------------- */
+{
+  const chargesBefore = chargeSpy.calls
+  const upstreamBefore = kTaskFetchCalls.length
+  const orphanId = 'aiet-k-orphan-000001'
+  fakeDb.bucketOf(TASK_COLLECTION).set(orphanId, {
+    _id: orphanId,
+    uid: ADMIN_IDENTITY.uid,
+    request_id: 'rid-k-orphan-0001',
+    source_image_id: SRC_OK,
+    seal_id: 's-1',
+    face_id: 'f-k-orphan',
+    status: 'READY',
+    upstream_task_id: '',
+    upstream_status: 200,
+    /* 指向一条**不存在**的候选影像行 ⇒ `readImageRow` 回 null。 */
+    product_image_id: 'img-k-orphan-missing',
+    charge_amount: 10,
+    charge_balance_after: 40,
+    error_reason: '',
+    error_message: '',
+    refunded: false,
+    created_at: '2026-11-08T00:00:00.000Z',
+    updated_at: '2026-11-08T00:00:00.000Z',
+    deadline_at: '2026-11-08T00:20:00.000Z'
+  })
+  const orphan = await statusOp({ task_id: orphanId })
+  check('K16', 'READY 但候选影像行读不到 ⇒ 回包**恰 7 键**且 `row` **键仍在、值 `null`**（不省略、不补编、不改判成功）；该发零上游、零扣费（v1.158）', {
+    keys: 'charge,image_id,ok,preview,row,status,task_id',
+    rowIsNull: true,
+    ok: true,
+    status: 'READY',
+    zeroCharge: true,
+    zeroUpstream: true
+  }, {
+    keys: shapeOf(orphan),
+    rowIsNull: orphan.row === null,
+    ok: orphan.ok,
+    status: orphan.status,
+    zeroCharge: chargeSpy.calls === chargesBefore,
+    zeroUpstream: kTaskFetchCalls.length === upstreamBefore
   })
 }
 

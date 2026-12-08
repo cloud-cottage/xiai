@@ -65,8 +65,8 @@
  *     `READY`、记 `product_image_id` 与 `elapsed`；`failed` / `violation`、或已过 `deadline_at`、
  *     或整轮超过预算 ⇒ **退款（只退一次，行上 `refunded` 布尔为护栏）并置 `FAILED`**。
  *     回包三种形态封闭：`RUNNING` **恰四键** `ok / task_id / status / upstream_status`；
- *     `READY` **恰六键** `ok / task_id / status / image_id / preview{mime,sha256} /
- *     charge{amount,balance}`；`FAILED` **恰五键** `ok(false) / reason / message / refunded / status`。
+ *     `READY` **恰七键** `ok / task_id / status / image_id / preview{mime,sha256} /
+ *     charge{amount,balance} / row{候选影像行本体，行读不到时 null}`（v1.158：`row` 供客户端镜像）；`FAILED` **恰五键** `ok(false) / reason / message / refunded / status`。
  *  ⑤ **`ai-enhance-list`**（只读）：载荷封闭**恰一键** `face_id`；回**该印面下所有未采纳的候选
  *     任务**（`READY` 且 `product_image_id` 已被任一印面行 `face_image_id` / `edge_image_ids`
  *     引用者视为**已采纳**、不回）。成功**恰两键** `ok / rows`，每行**恰六键** `task_id / status /
@@ -1260,7 +1260,12 @@ async function readyReply(taskId, row) {
     status: TASK_STATUS.READY,
     image_id: productImageId,
     preview: { mime: text(imageRow && imageRow.mime), sha256: text(imageRow && imageRow.sha256) },
-    charge: { amount: Number(row.charge_amount) || AI_ENHANCE_COST, balance: Number(row.charge_balance_after) || 0 }
+    charge: { amount: Number(row.charge_amount) || AI_ENHANCE_COST, balance: Number(row.charge_balance_after) || 0 },
+    /* **候選影像行本体（v1.158）**：客户端右格取图靠 `listImageRows()` 找 meta；云模式下本机不落行、
+       云端快照又是开页那一份 ⇒ 新行找不到 ⇒ 回落本机 blobstore ⇒ 报「本機影像庫中暫無該編號的
+       圖象文件」。这里把**已经读到的**这一行原样带下去（零额外读），客户端 `readoutKeys` 放行 `row`
+       ⇒ `mirrorCandidateRow` 生效，右格立即出图。行读不到 ⇒ **键仍在、值 `null`**（不省略、不补编）。 */
+    row: imageRow
   }
 }
 

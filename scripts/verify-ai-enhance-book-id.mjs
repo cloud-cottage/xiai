@@ -353,7 +353,7 @@ const ASYNC_ROW_KEYS = ['_id', 'id', 'stamp_id', 'sealId', 'kind', 'seq', 'stora
 /** 基线键面 ＋ `book_id`（**排序口径同 `shapeOf`** —— `book_id` 字典序在首位）。 */
 const withBookKey = (keys) => keys.split(',').concat('book_id').sort().join(',')
 const SYNC_SUCCESS_KEYS = ['ok', 'image_id', 'source_image_id', 'preview', 'charge', 'upstream_status', 'elapsed_ms', 'idempotent', 'row'].sort().join(',')
-const STATUS_READY_KEYS = ['ok', 'task_id', 'status', 'image_id', 'preview', 'charge'].sort().join(',')
+const STATUS_READY_KEYS = ['ok', 'task_id', 'status', 'image_id', 'preview', 'charge', 'row'].sort().join(',')
 
 /** 用例矩阵（两路同一张表 ⇒ D1 逐字比对）。 */
 const MATRIX = [
