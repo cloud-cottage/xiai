@@ -2156,7 +2156,8 @@ function projectTaskRow(row) {
  * **列出某印面下所有未采纳的候选任务**（管理员面；**只读、零扣费、零写入**）。
  * 顺序：⓪ 管理员门（**第一行**）→ ① 载荷封闭恰一键 `face_id` → ② 读任务行（「集合不存在」
  * 降级为空集；真存储故障 ⇒ 结构化失败，**不伪装成空集**）→ ③ 采纳过滤（`READY` 且产物影像已被
- * 任一印面引用者不回）→ ④ 按 `created_at` 倒序、最多 20 行 → ⑤ 回包恰 2 键。
+ * 任一印面引用者不回）→ ④ 按 `created_at` 倒序 → ④′ **产物影像行存活过滤**（`READY` 但候选行
+ * 已不在者**不出清单**，v1.159；行读失败 ⇒ 结构化失败）→ ⑤ 最多 20 行 → ⑥ 回包恰 2 键。
  * @param {object} payload 载荷（封闭一键 `face_id`）
  * @param {{uid:string, phone:string, role?:string}} identity 服务端派生身份
  * @param {{adminPhone?:string, nowSeconds?:number}} [context]
@@ -2212,8 +2213,8 @@ async function listEnhanceTasks(payload, identity, context) {
     }
   }
 
-  /* ④ 未采纳过滤 → `created_at` 倒序（并列取 `_id` 字典序大者）→ 最多 20 行。 */
-  const projected = rows
+  /* ④ 未采纳过滤 → `created_at` 倒序（并列取 `_id` 字典序大者）→ **产物行存活过滤** → 最多 20 行。 */
+  const ordered = rows
     .filter((row) => {
       if (text(row && row.status) !== TASK_STATUS.READY) return true
       const productId = text(row && row.product_image_id)
@@ -2227,8 +2228,27 @@ async function listEnhanceTasks(payload, identity, context) {
       const idRight = text(right && (right._id !== undefined && right._id !== null ? right._id : right.id))
       return idRight < idLeft ? -1 : 1
     })
-    .slice(0, LIST_MAX_ROWS)
-    .map(projectTaskRow)
+
+  /* ④′ **产物影像行存活过滤（v1.159）**：`READY` 却**行已不在**（历史遗留被清理）的候选
+     不得再出现在清单里 —— 否则用户点开就是「取不到图」。倒序走、满 20 即停 ⇒ 读次数有界
+     （≤ 行数、且成功路径通常 0〜20 次）；行读失败 ⇒ 结构化失败（**不吞、不放行错结果**）。 */
+  const live = []
+  for (const row of ordered) {
+    if (live.length >= LIST_MAX_ROWS) break
+    const productId = text(row && row.product_image_id)
+    if (text(row && row.status) === TASK_STATUS.READY && productId !== '') {
+      let hits = null
+      try {
+        hits = await ops.readRows(ops.COLLECTIONS.images, { id: productId }, { limit: 1 })
+      } catch (error) {
+        return listFailure(REASONS.STORAGE_UNAVAILABLE, `候選影像行讀取失敗（權威存儲不可用）⇒ 無法判定候選是否仍可用；本次零寫入，可稍後重試。（診斷：${diagnoseOf(error)}）`)
+      }
+      /* 行不在 ⇒ 死候选，跳过（不补编、不改判其任务状态）。 */
+      if (!Array.isArray(hits) || hits.length === 0) continue
+    }
+    live.push(row)
+  }
+  const projected = live.map(projectTaskRow)
 
   /* ⑤ 成功回包恰 2 键。 */
   return { ok: true, rows: projected }

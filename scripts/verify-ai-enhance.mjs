@@ -2605,6 +2605,50 @@ let kSubmitReply = null
   })
 }
 
+/* ---------------- K17：清单不再给「行已不在」的死候选（v1.159） ---------------- */
+{
+  const faceId = 'f-k-list-dead-0001'
+  const liveProduct = 'img-k-list-live-0001'
+  const deadProduct = 'img-k-list-dead-0001'
+  /* 活候选：行在（且无存储键 ⇒ 不被采纳判定牵动）。 */
+  fakeDb.bucketOf('xiai_images').set(liveProduct, { _id: liveProduct, id: liveProduct, kind: 'FACE', mime: 'image/png', storage: 'local' })
+  const mk = (id, product, createdAt) => ({
+    _id: id,
+    uid: ADMIN_IDENTITY.uid,
+    request_id: 'rid-' + id,
+    source_image_id: SRC_OK,
+    seal_id: 's-1',
+    face_id: faceId,
+    status: 'READY',
+    upstream_task_id: '',
+    upstream_status: 200,
+    product_image_id: product,
+    charge_amount: 10,
+    charge_balance_after: 40,
+    error_reason: '',
+    error_message: '',
+    refunded: false,
+    created_at: createdAt,
+    updated_at: createdAt,
+    deadline_at: '2026-11-08T00:20:00.000Z'
+  })
+  /* 死候选更新（倒序第一位）、活候选较旧。 */
+  fakeDb.bucketOf(TASK_COLLECTION).set('aiet-k-dead-000001', mk('aiet-k-dead-000001', deadProduct, '2026-11-09T00:00:00.000Z'))
+  fakeDb.bucketOf(TASK_COLLECTION).set('aiet-k-live-000001', mk('aiet-k-live-000001', liveProduct, '2026-11-08T00:00:00.000Z'))
+  const listed = await listOp({ face_id: faceId })
+  check('K17', '`ai-enhance-list` **产物行存活过滤**（v1.159）：`READY` 但候选影像行**已不在**（历史遗留被清理）的任务**不进清单**；活的照常回，键面仍恰 2 键 / 行仍恰 6 键', {
+    ok: true,
+    keys: 'ok,rows',
+    rowCount: 1,
+    onlyLive: liveProduct
+  }, {
+    ok: listed.ok,
+    keys: shapeOf(listed),
+    rowCount: Array.isArray(listed.rows) ? listed.rows.length : -1,
+    onlyLive: Array.isArray(listed.rows) && listed.rows.length === 1 ? listed.rows[0].image_id : ''
+  })
+}
+
 /* 收针：清 sleep 注入、复位上游模式（不留全局态给后续脚本进程）。 */
 aiEnhance.setAiEnhanceSleepProvider(null)
 upstreamMode = 'ok'

@@ -2922,12 +2922,24 @@ async function aiPaneOf(imageId, kind = 'source') {
   const source = seals.imageSourceOf(id) || { row: null }
   if (!out.ok) {
     const missing = out.reason === 'STORAGE_FILE_NOT_FOUND'
+    /* **行已不在（快照里查不到该编号）**：候选图 ⇒ 同属终态（历史遗留被清理），
+       别把本机 blobstore 的「影像二進制不在本地存儲中」端给用户。 */
+    const rowGone = kind === 'candidate' && !source.row
     const message = missing
       ? (kind === 'candidate'
         ? '此修復候選圖的雲端檔案已不存在（多以歷史遺留、已被雲端清理），請重新修復。'
         : '此印面圖的雲端檔案已不存在，請管理員重新上傳印面圖。')
-      : (out.message || '影像暫時無法顯示。')
-    return { state: 'error', id, dataUrl: '', row: source.row || null, reason: out.reason || '', message }
+      : (rowGone
+        ? '此修復候選圖已不存在（可能已被清理），請重新修復。'
+        : (out.message || '影像暫時無法顯示。'))
+    return {
+      state: 'error',
+      id,
+      dataUrl: '',
+      row: source.row || null,
+      reason: missing ? out.reason : (rowGone ? 'ROW_MISSING' : (out.reason || '')),
+      message
+    }
   }
   /* digest 行（二进制在服务端权威库）无 dataURL ⇒ 交给 SliceImage 按 digest 取块面；
      其余（含云端展示件整件）有 dataURL ⇒ 直接 `<img>` 呈现。 */
