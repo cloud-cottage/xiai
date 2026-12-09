@@ -504,7 +504,16 @@ check('A8', '候選影像行镜像（v1.158）：服务层 `STATUS_READOUT_KEYS`
   mirrorCallFromGate: (svcCode.match(/mirrorCandidateRow\(gate\.row\)/g) || []).length === 1
 })
 
-/* --------------------------------- B 不可动项 ---------------------------- */
+/* ---------------------- A9：对象缺失单列（终态，不重拉） ---------------------- */
+check('A9', '候选图对象缺失（`STORAGE_FILE_NOT_FOUND`）**单列终态**：右格按 `kind=candidate` 交「请重新修复」话术，且**不再**为它整轮 `retryDataSource()`（重拉治不了、还白等）', {
+  candidateKind: true,
+  retryGated: true,
+  actionableMessage: true
+}, {
+  candidateKind: (/aiPaneOf\(id, 'candidate'\)/g).exec(viewSrc) !== null && /async function aiPaneOf\(imageId, kind = 'source'\)/.test(viewSrc),
+  retryGated: /pane\.reason !== 'STORAGE_FILE_NOT_FOUND'/.test(viewSrc),
+  actionableMessage: /請重新修復/.test(viewSrc) && /請管理員重新上傳印面圖/.test(viewSrc)
+})
 section('B', '不可动项：admin 12 值 / ADMIN_GATES 11 门 / canAiEnhanceFace 门后仍紧跟 btn--admin / 弹窗与 openAiEnhance 零改 / 标题栏其余四枚按钮一枚不少')
 
 check('B1', '全 `src/**` 的 `[data-admin-action]` 去重取值集合逐字 ＝ 冻结表（**恰 12 值**，本单不增不减）', sorted(ADMIN_ACTION_EXPECTED), adminActions)

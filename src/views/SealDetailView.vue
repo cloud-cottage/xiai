@@ -2906,14 +2906,28 @@ const aiEnhanceLateReplyTag = computed(() => {
     : `回包已收取：修復失敗（${reply.reason || '未知原因'}），本次未採用、印面指向未變。`
 })
 
-/** 影像编号 → 弹窗格读数（**走 `seals.imageDisplaySourceOf`**；不自写第二套取图路径）。 */
-async function aiPaneOf(imageId) {
+/**
+ * 右格 / 左格取图（**只走 `seals.imageDisplaySourceOf`**，不自写第二套取图路径）。
+ *
+ * **对象缺失（`STORAGE_FILE_NOT_FOUND`）单列**：行在、云端对象不在（历史遗留被清理 /
+ * 迁移漏传）⇒ 这是**终态**，重拉快照无用，且不能说成「影像储存配置」错 ——
+ * 按 `kind` 交可执行的处置话术（候选图 ⇒ 重新修复；印面图 ⇒ 请管理员重传）。
+ * @param {string} imageId 影像编号
+ * @param {'candidate'|'source'} [kind] 面别（默认 `source`）
+ */
+async function aiPaneOf(imageId, kind = 'source') {
   const id = String(imageId || '')
   if (!id) return { state: 'empty', id: '', dataUrl: '', row: null, message: '本印面沒有影像編號，無從修復。' }
   const out = await seals.imageDisplaySourceOf(id)
   const source = seals.imageSourceOf(id) || { row: null }
   if (!out.ok) {
-    return { state: 'error', id, dataUrl: '', row: source.row || null, message: out.message || '影像暫時無法顯示。' }
+    const missing = out.reason === 'STORAGE_FILE_NOT_FOUND'
+    const message = missing
+      ? (kind === 'candidate'
+        ? '此修復候選圖的雲端檔案已不存在（多以歷史遺留、已被雲端清理），請重新修復。'
+        : '此印面圖的雲端檔案已不存在，請管理員重新上傳印面圖。')
+      : (out.message || '影像暫時無法顯示。')
+    return { state: 'error', id, dataUrl: '', row: source.row || null, reason: out.reason || '', message }
   }
   /* digest 行（二进制在服务端权威库）无 dataURL ⇒ 交给 SliceImage 按 digest 取块面；
      其余（含云端展示件整件）有 dataURL ⇒ 直接 `<img>` 呈现。 */
@@ -2940,14 +2954,16 @@ async function loadAiCandidatePane(imageId, seq) {
   if (seq === aiEnhanceRequestSeq) {
     aiCandidatePane.value = { state: 'loading', id, dataUrl: '', row: null, message: '' }
   }
-  let pane = await aiPaneOf(id)
-  if (pane.state === 'error') {
+  let pane = await aiPaneOf(id, 'candidate')
+  /* **只为「行还不在快照里」重拉**：对象缺失（`STORAGE_FILE_NOT_FOUND`）是终态，
+     重拉全集合既治不了也白等一整轮。 */
+  if (pane.state === 'error' && pane.reason !== 'STORAGE_FILE_NOT_FOUND') {
     try {
       await seals.retryDataSource()
     } catch {
       /* 快照重拉失败 ⇒ 交原失败读数（**不改判、不编造**）。 */
     }
-    pane = await aiPaneOf(id)
+    pane = await aiPaneOf(id, 'candidate')
   }
   if (seq === aiEnhanceRequestSeq) aiCandidatePane.value = pane
 }

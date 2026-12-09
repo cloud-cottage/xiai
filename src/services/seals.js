@@ -2121,7 +2121,7 @@ export async function loadStoredImage(imageId) {
      `mime` 一律**按字節如實**判定（不採信行上自稱值）。 */
   if (cloudBaseActive() && cloudBaseObjectKeyOf(row)) {
     const cloud = await cloudObjectBytesOfRow(row)
-    if (!cloud.ok) return { ok: false, message: cloud.message, row }
+    if (!cloud.ok) return { ok: false, reason: cloud.reason, message: cloud.message, row }
     return {
       ok: true,
       bytes: cloud.bytes,
@@ -2200,7 +2200,7 @@ export async function imageDisplaySourceOf(imageId) {
     return { ok: true, via: 'digest', digest: source.digest, dataUrl: '', message: '' }
   }
   const out = await loadImageDataUrl(imageId)
-  if (!out.ok) return { ok: false, via: '', digest: '', dataUrl: '', message: out.message }
+  if (!out.ok) return { ok: false, via: '', digest: '', dataUrl: '', reason: out.reason || '', message: out.message }
   return { ok: true, via: 'local', digest: '', dataUrl: out.dataUrl, message: '' }
 }
 
