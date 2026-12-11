@@ -104,16 +104,16 @@ export const AI_ENHANCE_COST = 10
 
 /**
  * **人工智能修復档位 id（封闭恰 2 值；前端字面值全仓只落在本文件）** ——
- * `banana`（**默认**：沿用既有加密上游行与 `/images/edits` 协议）／
- * `qwen-image-3.0-pro`（阿里云百炼）。服務端同名封闭集 ＝
+ * `banana`（**默认**）／`qwen-image-3.0`（v1.162 起与 banana **同一中转、同一把 key**，
+ * 只把上游 `model` 换成 `qwen-image-3.0`）。服務端同名封闭集 ＝
  * `cloudfunctions/xiai-user-token/lib/aiModelProfiles.js::AI_MODEL_IDS`（逐字一致）。
  */
 export const AI_ENHANCE_MODEL_BANANA = 'banana'
-export const AI_ENHANCE_MODEL_QWEN = 'qwen-image-3.0-pro'
+export const AI_ENHANCE_MODEL_QWEN = 'qwen-image-3.0'
 
-/** **档位展示名**（选择器上屏；与 id 同处声明 ⇒ 视图零字面值）。 */
-export const AI_ENHANCE_MODEL_BANANA_LABEL = '香蕉-fast'
-export const AI_ENHANCE_MODEL_QWEN_LABEL = '千問 3.0 Pro'
+/** **档位展示名**（弹窗内选择器上屏；与 id 同处声明 ⇒ 视图零字面值）。 */
+export const AI_ENHANCE_MODEL_BANANA_LABEL = 'NanoBanana Fast'
+export const AI_ENHANCE_MODEL_QWEN_LABEL = 'Qwen Image 3.0'
 
 /** 合法档位 id 封闭集（校验与文案都只取本表；顺序封闭）。 */
 export const AI_ENHANCE_MODEL_IDS = Object.freeze([AI_ENHANCE_MODEL_BANANA, AI_ENHANCE_MODEL_QWEN])

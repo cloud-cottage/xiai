@@ -1936,14 +1936,14 @@ tasks.setTaskFetchProvider(async (url, init) => {
      （真发提交会建行 ⇒ 会污染 K4 的行数断言，故不在此发）。 */
   const nonString = await submitOp({ image_id: SRC_OK, seal_id: 's-1', face_id: 'f-1', request_id: 'rid-k-model-0001', model: 12345678 })
   const unknown = await submitOp({ image_id: SRC_OK, seal_id: 's-1', face_id: 'f-1', request_id: 'rid-k-model-0002', model: 'gpt-image-1' })
-  check('K3b', '档位 `model` 值域（本单）：非字符串 / 不在封闭两值集 ⇒ `INVALID_VALUE`（回包仍**恰 4 键**、`refunded:false`、文案**列出两个合法值** `banana` / `qwen-image-3.0-pro`）；缺位与空串 ⇒ 默认档 `banana`；合法 id 集恰 2 值；全程**零扣费、零任务行、零写入、零上游、零任务行读取**（值域门先于一切读写）', {
+  check('K3b', '档位 `model` 值域（本单）：非字符串 / 不在封闭两值集 ⇒ `INVALID_VALUE`（回包仍**恰 4 键**、`refunded:false`、文案**列出两个合法值** `banana` / `qwen-image-3.0`）；缺位与空串 ⇒ 默认档 `banana`；合法 id 集恰 2 值；全程**零扣费、零任务行、零写入、零上游、零任务行读取**（值域门先于一切读写）', {
     reasons: ['INVALID_VALUE', 'INVALID_VALUE'],
     keys: ['message,ok,reason,refunded', 'message,ok,reason,refunded'],
     refundedAll: false,
     listsBothIds: true,
     defaultId: 'banana',
     emptyId: 'banana',
-    idSet: ['banana', 'qwen-image-3.0-pro'],
+    idSet: ['banana', 'qwen-image-3.0'],
     zeroCharge: true,
     zeroTaskRows: true,
     zeroTaskWrites: true,
@@ -1954,7 +1954,7 @@ tasks.setTaskFetchProvider(async (url, init) => {
     keys: [nonString, unknown].map(shapeOf),
     refundedAll: [nonString, unknown].some((reply) => reply.refunded !== false),
     listsBothIds: [nonString, unknown].every(
-      (reply) => typeof reply.message === 'string' && reply.message.includes('banana') && reply.message.includes('qwen-image-3.0-pro')
+      (reply) => typeof reply.message === 'string' && reply.message.includes('banana') && reply.message.includes('qwen-image-3.0')
     ),
     defaultId: profiles.modelIdOf(undefined).id,
     emptyId: profiles.modelIdOf('').id,
@@ -2298,18 +2298,11 @@ let kSubmitReply = null
   })
 }
 
-/* ---------------- K11：`qwen-image-3.0-pro` 档端到端（DashScope 原生协议 · 冻结契约 v3） ---------------- */
+/* ---------------- K11：`qwen-image-3.0` 档端到端（v1.162：同一中转、同一把 key） ---------------- */
 {
   const profiles = require(path.join(FN_DIR, 'lib/aiModelProfiles.js'))
-  const previousKey = process.env.XIAI_QIANWEN_API_KEY
-  process.env.XIAI_QIANWEN_API_KEY = '«redacted:sk-…»'
-  const chargesBefore = chargeSpy.calls
   const callsBefore = kTaskFetchCalls.length
-  const uploadsBefore = uploads.length
   const K_QWEN_RID = 'rid-k-qwen-0001'
-  /* DashScope 原生端点**逐字**（＝ 旧域名常量 `https:` ＋ `//` ＋ host 常量 ＋ 原生路径常量拼出；
-     该档**零 env base** —— OpenAI 兼容 `/images/generations` 在同一域名恒 404）。 */
-  const K11_URL = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation'
   const reply = await submitOp(
     { image_id: SRC_OK, seal_id: 's-1', face_id: 'f-1', request_id: K_QWEN_RID, model: profiles.AI_MODEL_QWEN },
     undefined,
@@ -2318,88 +2311,39 @@ let kSubmitReply = null
   const hops = kTaskFetchCalls.slice(callsBefore)
   const post = hops.find((hop) => hop.method === 'POST') || null
   const sent = post && post.body ? JSON.parse(post.body) : null
-  const message = sent && sent.input && Array.isArray(sent.input.messages) && sent.input.messages.length > 0 ? sent.input.messages[0] : null
-  const content = message && Array.isArray(message.content) ? message.content : null
-  const content0 = content && content.length > 0 && content[0] && typeof content[0] === 'object' ? content[0] : null
-  const content1 = content && content.length > 1 && content[1] && typeof content[1] === 'object' ? content[1] : null
-  const parameters = sent && sent.parameters && typeof sent.parameters === 'object' ? sent.parameters : null
-  const downloadHop = hops.find((hop) => hop.method === 'GET' && String(hop.url) === PRODUCT_URL) || null
-  const lastUpload = uploads.length > 0 ? uploads[uploads.length - 1] : null
-  const row = taskRows().find((entry) => String(entry.request_id === undefined || entry.request_id === null ? '' : entry.request_id) === K_QWEN_RID) || null
-  const productRow = row && row.product_image_id ? fakeDb.bucketOf('xiai_images').get(row.product_image_id) : null
+  const row = taskRows().find((entry) => String(entry.request_id || '') === K_QWEN_RID) || null
   const chargeRows = flowRowsOf(ADMIN_IDENTITY.uid).filter(
     (entry) => entry.kind === 'CHARGE' && entry.idem_key === `ai-enhance-${SRC_OK}-${K_QWEN_RID}`
   )
-  try {
-    check('K11', '`qwen-image-3.0-pro` 档端到端（DashScope 原生协议 · 冻结契约 v3）：POST URL **逐字** `https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation`（常量拼出、**零 env base**）；请求体**恰三键** `model / input / parameters`，`input.messages` 恰 1 条、该条恰两键 `role`（逐字 `user`）＋ `content`、`content[0]` 恰一键 `image`（**`data:` URL**）、`content[1]` 恰一键 `text`（逐字 ＝ `AI_ENHANCE_PROMPT`）；`parameters` 键面恰 `size / n / watermark / prompt_extend / enable_thinking`（`size` 逐字 `1024*1024` **星号**形态、`n=1`、`watermark` / `prompt_extend` / `enable_thinking` **逐字 false** —— 两个开关显式 false 才能落进 45 秒预算）；上游**只回 URL**（无 `b64_json`）⇒ 走既有 url 下载路（下载 URL 逐字 ＝ 回包图 URL、上传字节逐字 ＝ 下载字节）并成功入册（入册行 `sha256` 逐字 ＝ 产物字节摘要、`storage_key` 以 `.png` 结尾）⇒ 回包仍**恰 5 键**且 `status=READY`（**零 `/tasks/` 单查** —— 该档不认 `task_id`）；任务行 `model` 逐字 ＝ 档位 id、扣金恰 10；全程只在上游调用处分叉（入册 / 扣费 / 回包键面与 `banana` 同一套）', {
-      postCount: 1,
-      url: K11_URL,
-      bodyKeys: ['input', 'model', 'parameters'],
-      model: 'qwen-image-3.0-pro',
-      messageCount: 1,
-      messageRole: 'user',
-      messageKeys: ['content', 'role'],
-      contentCount: 2,
-      content0Keys: ['image'],
-      imageIsDataUrl: true,
-      content1Keys: ['text'],
-      textVerbatim: true,
-      parameterKeys: ['enable_thinking', 'n', 'prompt_extend', 'size', 'watermark'],
-      size: '1024*1024',
-      n: 1,
-      watermark: false,
-      promptExtend: false,
-      enableThinking: false,
-      downloadUrl: PRODUCT_URL,
-      uploadsDelta: 1,
-      uploadedBytesEqual: true,
-      productRowShaMatches: true,
-      productRowKeyExt: 'png',
-      replyKeys: 'charge,ok,source_image_id,status,task_id',
-      status: 'READY',
-      taskQueries: 0,
-      rowModel: 'qwen-image-3.0-pro',
-      productImageId: true,
-      chargeRows: 1,
-      delta: -10
-    }, {
-      postCount: hops.filter((hop) => hop.method === 'POST').length,
-      url: post ? String(post.url) : '',
-      bodyKeys: sent ? Object.keys(sent).sort() : null,
-      model: sent ? sent.model : null,
-      messageCount: sent && sent.input && Array.isArray(sent.input.messages) ? sent.input.messages.length : null,
-      messageRole: message ? message.role : null,
-      messageKeys: message ? Object.keys(message).sort() : null,
-      contentCount: content ? content.length : null,
-      content0Keys: content0 ? Object.keys(content0).sort() : null,
-      imageIsDataUrl: !!(content0 && typeof content0.image === 'string' && content0.image.startsWith('data:')),
-      content1Keys: content1 ? Object.keys(content1).sort() : null,
-      textVerbatim: !!(content1 && content1.text === aiEnhancePrompt.AI_ENHANCE_PROMPT),
-      parameterKeys: parameters ? Object.keys(parameters).sort() : null,
-      size: parameters ? parameters.size : null,
-      n: parameters ? parameters.n : null,
-      watermark: parameters ? parameters.watermark : null,
-      promptExtend: parameters ? parameters.prompt_extend : null,
-      enableThinking: parameters ? parameters.enable_thinking : null,
-      downloadUrl: downloadHop ? String(downloadHop.url) : '',
-      uploadsDelta: uploads.length - uploadsBefore,
-      uploadedBytesEqual: !!(lastUpload && Buffer.compare(lastUpload.bytes, PRODUCT_BYTES) === 0),
-      productRowShaMatches: !!(productRow && productRow.sha256 === sha256Hex(PRODUCT_BYTES)),
-      productRowKeyExt: productRow && typeof productRow.storage_key === 'string' ? String(productRow.storage_key).split('.').pop() : null,
-      replyKeys: shapeOf(reply),
-      status: reply.status,
-      taskQueries: hops.filter((hop) => hop.method === 'GET' && String(hop.url).indexOf('/tasks/') !== -1).length,
-      rowModel: row ? row.model : null,
-      productImageId: !!(row && row.product_image_id),
-      chargeRows: chargeRows.length,
-      delta: chargeRows[0] && chargeRows[0].delta
-    })
-  } finally {
-    /* 还原环境变量（不留全局态给后续脚本进程）。 */
-    if (previousKey === undefined) delete process.env.XIAI_QIANWEN_API_KEY
-    else process.env.XIAI_QIANWEN_API_KEY = previousKey
-  }
-  console.log(JSON.stringify({ id: 'K11.readout', chargeDelta: chargeSpy.calls - chargesBefore, productRowSha: productRow && productRow.sha256, productSha: sha256Hex(PRODUCT_BYTES) }))
+  check('K11', '`qwen-image-3.0` 档端到端（**v1.162 改判：与 banana 同一中转、同一把 key**）：POST URL **以 `/images/edits` 结尾**（**零百炼端点**）；请求体**恰五键** `{model, prompt, size, resolution, image}`、`model` 逐字 `qwen-image-3.0`、`size` 逐字 `1:1`、`resolution` 逐字 `1K`、`image` 是 `data:` URL；`banana` 的回包取图机制原样复用（假上游回异步入队回执 ⇒ `status=SUBMITTED`、回包恰 5 键）；任务行 `model` 逐字 `qwen-image-3.0`、扣金恰 10（计费口径零变）', {
+    postCount: 1,
+    urlEndsWithEdits: true,
+    noDashscope: true,
+    bodyKeys: ['image', 'model', 'prompt', 'resolution', 'size'],
+    model: 'qwen-image-3.0',
+    size: '1:1',
+    resolution: '1K',
+    imageIsDataUrl: true,
+    replyKeys: 'charge,ok,source_image_id,status,task_id',
+    status: 'SUBMITTED',
+    rowModel: 'qwen-image-3.0',
+    chargeRows: 1,
+    delta: -10
+  }, {
+    postCount: hops.filter((hop) => hop.method === 'POST').length,
+    urlEndsWithEdits: !!(post && String(post.url).endsWith('/images/edits')),
+    noDashscope: !hops.some((hop) => String(hop.url).indexOf('dashscope') !== -1),
+    bodyKeys: sent ? Object.keys(sent).sort() : null,
+    model: sent ? sent.model : null,
+    size: sent ? sent.size : null,
+    resolution: sent ? sent.resolution : null,
+    imageIsDataUrl: !!(sent && typeof sent.image === 'string' && sent.image.startsWith('data:')),
+    replyKeys: shapeOf(reply),
+    status: reply.status,
+    rowModel: row ? row.model : null,
+    chargeRows: chargeRows.length,
+    delta: chargeRows[0] && chargeRows[0].delta
+  })
 }
 
 /* ---------------- K12：banana 档异步主路请求体逐字（本单 P3-a） ---------------- */
@@ -2410,7 +2354,7 @@ let kSubmitReply = null
   const hops = kTaskFetchCalls.slice(callsBefore)
   const post = hops.find((hop) => hop.method === 'POST') || null
   const sent = post && post.body ? JSON.parse(post.body) : null
-  check('K12', 'banana 档异步主路请求体逐字（本单 P3-a）：POST URL **以 `/images/edits` 结尾**（且不打百炼端点）、体**恰五键** `{model, prompt, size, resolution, image}`、`size` 逐字 `1:1`、`resolution` 逐字 `1K`、**无 `n` / 无 `response_format`**（那两键属 OpenAI 兼容形态；qwen 档已改走 DashScope 原生 `input` / `parameters`）；回包仍恰 5 键、`status=SUBMITTED`（异步入队形态未破）', {
+  check('K12', 'banana 档异步主路请求体逐字（本单 P3-a）：POST URL **以 `/images/edits` 结尾**（且不打百炼端点）、体**恰五键** `{model, prompt, size, resolution, image}`、`size` 逐字 `1:1`、`resolution` 逐字 `1K`、**无 `n` / 无 `response_format`**（那两键属 OpenAI 兼容形态；v1.162 起 qwen 档同走这条 `images_edits` 面，只换 `model`）；回包仍恰 5 键、`status=SUBMITTED`（异步入队形态未破）', {
     postCount: 1,
     urlEndsWithEdits: true,
     notQwenHost: true,
@@ -2493,50 +2437,45 @@ let kSubmitReply = null
 
 /* ---------------- K14：qwen 档缺 `XIAI_QIANWEN_API_KEY` 负对照（该档唯一 env · 冻结契约 v3） ---------------- */
 {
+  const profiles = require(path.join(FN_DIR, 'lib/aiModelProfiles.js'))
   const { readdirSync, readFileSync } = require('node:fs')
-  const savedKey = process.env.XIAI_QIANWEN_API_KEY
-  delete process.env.XIAI_QIANWEN_API_KEY
+  const libDir = path.join(FN_DIR, 'lib')
+  const envLiteralHits = readdirSync(libDir)
+    .filter((name) => name.endsWith('.js'))
+    .reduce(
+      (sum, name) => sum + (readFileSync(path.join(libDir, name), 'utf8').split('XIAI_QIANWEN_API_KEY').length - 1),
+      0
+    )
   const chargesBefore = chargeSpy.calls
   const rowsBefore = taskRows().length
   const writesBefore = taskSetCalls()
   const upstreamBefore = kTaskFetchCalls.length
-  let reply = null
-  try {
-    reply = await submitOp(
-      { image_id: SRC_OK, seal_id: 's-1', face_id: 'f-1', request_id: 'rid-k-qwen-nokey', model: 'qwen-image-3.0-pro' },
-      undefined,
-      'rid-k-qwen-nokey'
-    )
-  } finally {
-    if (savedKey === undefined) delete process.env.XIAI_QIANWEN_API_KEY
-    else process.env.XIAI_QIANWEN_API_KEY = savedKey
-  }
-  /* 静态：该档**零 base env** —— `lib/*.js` 内 `XIAI_QIANWEN_BASE_URL` 字面恰 0。 */
-  const baseEnvHits = readdirSync(path.join(FN_DIR, 'lib'))
-    .filter((name) => name.endsWith('.js'))
-    .reduce(
-      (sum, name) => sum + (readFileSync(path.join(FN_DIR, 'lib', name), 'utf8').split('XIAI_QIANWEN_BASE_URL').length - 1),
-      0
-    )
-  const message = reply && typeof reply.message === 'string' ? reply.message : ''
-  check('K14', 'qwen 档缺 env 负对照（该档**唯一** env · 冻结契约 v3）：`XIAI_QIANWEN_API_KEY` 缺 ⇒ submit 回 `{ok:false, reason:`CONFIG_MISSING`, …}` **恰 4 键**、`refunded:false`、文案**点名 `XIAI_QIANWEN_API_KEY`** 且带「零扣費、零寫入、未調上游」；`lib/*.js` 内 `XIAI_QIANWEN_BASE_URL` 字面**恰 0**（**无 base env**）；全程**零扣费、零任务行、零写入、零上游调用**（值域门与配置门都先于一切读写）', {
-    reason: 'CONFIG_MISSING',
-    keys: 'message,ok,reason,refunded',
-    refunded: false,
-    namesKeyEnv: true,
-    zeroWriteNote: true,
-    baseEnvLiterals: 0,
+  /* ① env 退役（静态）：`lib/*.js` 内 `XIAI_QIANWEN_API_KEY` 字面**恰 0**。 */
+  /* ② 旧档位 id 已废：`qwen-image-3.0-pro` ⇒ INVALID_VALUE，文案列新两值。 */
+  const legacy = await submitOp(
+    { image_id: SRC_OK, seal_id: 's-1', face_id: 'f-1', request_id: 'rid-k-qwen-legacy', model: 'qwen-image-3.0-pro' },
+    undefined,
+    'rid-k-qwen-legacy'
+  )
+  /* ③ 上游配置不可解（空 env）⇒ 两档同回 CONFIG_MISSING（凭据只有 `xiai_ai_upstream` 一行）。 */
+  const noCfg = await profiles.resolveProfile(profiles.AI_MODEL_QWEN, {})
+  check('K14', 'qwen 档凭据收口（v1.162）：`lib/*.js` 内 `XIAI_QIANWEN_API_KEY` 字面**恰 0**（env 退役，原 qianwen key 作废）；旧档位 id `qwen-image-3.0-pro` ⇒ `INVALID_VALUE` 且文案**只列** `banana` / `qwen-image-3.0`；上游配置不可解（空 env）⇒ `resolveProfile(qwen)` 回 `CONFIG_MISSING`（**两档共用 `xiai_ai_upstream` 一份凭据**）；以上一律**零扣费、零任务行、零写入、零上游**', {
+    envLiterals: 0,
+    legacyReason: 'INVALID_VALUE',
+    legacyKeys: 'message,ok,reason,refunded',
+    legacyListsNewIds: true,
+    noCfgReason: 'CONFIG_MISSING',
     zeroCharge: true,
     zeroTaskRows: true,
     zeroTaskWrites: true,
     zeroUpstream: true
   }, {
-    reason: reply && reply.reason,
-    keys: reply ? shapeOf(reply) : null,
-    refunded: reply && reply.refunded,
-    namesKeyEnv: message.indexOf('XIAI_QIANWEN_API_KEY') !== -1,
-    zeroWriteNote: message.indexOf('零扣費') !== -1 && message.indexOf('零寫入') !== -1 && message.indexOf('未調上游') !== -1,
-    baseEnvLiterals: baseEnvHits,
+    envLiterals: envLiteralHits,
+    legacyReason: legacy && legacy.reason,
+    legacyKeys: legacy ? shapeOf(legacy) : null,
+    legacyListsNewIds: !!(legacy && typeof legacy.message === 'string' &&
+      legacy.message.indexOf('banana') !== -1 && legacy.message.indexOf('qwen-image-3.0') !== -1),
+    noCfgReason: noCfg && noCfg.reason,
     zeroCharge: chargeSpy.calls === chargesBefore,
     zeroTaskRows: taskRows().length === rowsBefore,
     zeroTaskWrites: taskSetCalls() === writesBefore,

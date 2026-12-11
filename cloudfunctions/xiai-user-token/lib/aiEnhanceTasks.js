@@ -88,7 +88,7 @@
  * `ops.readArtifactBytes` / `ops.uploadDisplayArtifactBytes`、`seq` 单点走
  * `ops.nextImageSeqOf` / `ops.imageSeqsOf`、门走 `ops.adminWhitelistDenial`、档位解析与上游协议走
  * `lib/aiModelProfiles.js`（**唯一档位注册表与协议适配点**；`banana` 档内部仍取
- * `lib/aiUpstream.resolveUpstreamSecret`，`qwen-image-3.0-pro` 档取 `XIAI_QIANWEN_API_KEY`）；魔数判容器 / 产物族 / 源键候选 / 幂等键 / 新影像行编号
+ * `lib/aiUpstream.resolveUpstreamSecret`，`qwen-image-3.0` 档**同读那一行、只换 model**）；魔数判容器 / 产物族 / 源键候选 / 幂等键 / 新影像行编号
  * 等纯函数一律取 `lib/aiEnhance.js` **已导出**的单点（`sniffImageMime` / `PRODUCT_MIME_EXT` /
  * `SOURCE_KEY_EXTS` / `SOURCE_KEY_PATTERN` / `SOURCE_MAX_BYTES` / `idemKeyOf` /
  * `imageIdOfIdemKey` / `AI_ENHANCE_SIZE` / `AI_ENHANCE_RESOLUTION` / `AI_ENHANCE_COST` /
@@ -1470,8 +1470,8 @@ async function submitEnhanceTask(payload, identity, context) {
 
   /* ④ 档位解析（缺配置 ⇒ 结构化拒绝 ＋ 零扣费 —— 未预扣即拒）。**单点 ＝
      `lib/aiModelProfiles.js::resolveProfile`**：`banana` 走既有加密配置行
-     （`resolveUpstreamSecret` 同一口径）、`qwen-image-3.0-pro` 走 `XIAI_QIANWEN_API_KEY`
-     （缺 / 空 ⇒ `CONFIG_MISSING`）；明文 key 只在服务端内部流转、永不进回包。 */
+     （`resolveUpstreamSecret` 同一口径）、`qwen-image-3.0` **同读那一行、只把 model 换成字面**
+     （配置不可解 ⇒ `CONFIG_MISSING`）；明文 key 只在服务端内部流转、永不进回包。 */
   stage = SUBMIT_STAGE.CONFIG
   const profileOutcome = await budgeted(aiModelProfiles.resolveProfile(modelId))
   if (profileOutcome === BUDGET_EXPIRED) return overBudgetBeforeRow()

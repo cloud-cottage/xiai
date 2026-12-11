@@ -279,7 +279,7 @@ function judge(raw) {
     dataFaceId: /:data-face-id="face\.id"/.test(tag),
     title: attr(':title'),
     aria: attr(':aria-label'),
-    click: /@click="openAiEnhance\(face, aiEnhanceModel\)"/.test(tag),
+    click: /@click="openAiEnhance\(face\)"/.test(tag),
     gateVif: attr('v-if'),
     badgeCount: countOf(inner, '<AdminBadge'),
     label: inner.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(),
@@ -292,12 +292,15 @@ function judge(raw) {
     barHasReplace: barSlice.includes('data-admin-action="replace-face-image"'),
     barHasSetBase: barSlice.includes('data-action="set-base-face"'),
     dialogHits: countOf(clean, 'data-admin-dialog="ai-enhance-face"'),
-    clickSites: countOf(clean, '@click="openAiEnhance(face, aiEnhanceModel)"'),
+    clickSites: countOf(clean, '@click="openAiEnhance(face)"'),
     fnDef: countOf(clean, 'function openAiEnhance('),
     /* A6（本单）：按钮右侧的档位下拉。 */
     modelSelectHits: countOf(clean, 'data-ai-enhance-model'),
     modelSelectGate: (modelSelTag.match(/v-if="([^"]*)"/) || [])[1] ?? null,
-    modelSelectVModel: /v-model="aiEnhanceModel"/.test(modelSelTag),
+    modelSelectVModel: /v-model="aiEnhanceRunModel"/.test(modelSelTag),
+    modelSelectDisabledGate: /:disabled="aiEnhanceStatus !== 'confirm'"/.test(modelSelTag),
+    modelSelInDialog: !!(modelSel && clean.indexOf('data-admin-dialog="ai-enhance-face"') >= 0 &&
+      modelSel.start > clean.indexOf('data-admin-dialog="ai-enhance-face"')),
     modelOptionCount: countOf(modelSelInner, '<option'),
     modelOptionsFromConst: countOf(modelSelInner, ':value="aiEnhance.AI_ENHANCE_MODEL_'),
     modelRefHits: countOf(viewSrc, 'const aiEnhanceModel = ref('),
@@ -428,7 +431,7 @@ check('A3', '同级关系：按钮紧跟 `data-action="image-delete"`【刪除�
   gapHasTag: viewJudge.gapHasTag
 })
 
-check('A4', '属性与文案**逐字不变**：`class="btn btn--ghost btn--admin"` ＋ `type="button"` ＋ `:data-face-id="face.id"` ＋ `:title` / `:aria-label`（含「僅${ADMIN_LABEL}可見」）＋ `@click="openAiEnhance(face, aiEnhanceModel)"`（本单：所选档位随 click 传入）＋ `v-if="canAiEnhanceFace && !face.isEdge"', {
+check('A4', '属性与文案**逐字不变**：`class="btn btn--ghost btn--admin"` ＋ `type="button"` ＋ `:data-face-id="face.id"` ＋ `:title` / `:aria-label`（含「僅${ADMIN_LABEL}可見」）＋ `@click="openAiEnhance(face)"`（v1.162：档位选择器已迁入弹窗，按钮不再带档位）＋ `v-if="canAiEnhanceFace && !face.isEdge"', {
   cls: 'btn btn--ghost btn--admin',
   type: 'button',
   dataFaceId: true,
@@ -452,22 +455,26 @@ check('A5', '按钮体不变：`<AdminBadge />` 恰 1 ＋ 文案恰为「人工�
   cardVif: 'face.face_image_id'
 }, { badgeCount: viewJudge.badgeCount, label: viewJudge.label, cardVif: viewJudge.cardVif })
 
-check('A6', '档位下拉（本单新增）：`<select data-ai-enhance-model>` **恰 1 处**、落在同一影像卡内且**在按钮之后**（右侧同排）、门逐字 `v-if="canAiEnhanceFace && !face.isEdge"`、`v-model="aiEnhanceModel"`、选项**恰 2 项**且 value 一律取 `aiEnhance.AI_ENHANCE_MODEL_*` 常量（视图零 id 字面值）、组件级 ref 恰 2（选择 ＋ 本次下发，零浏览器存储）', {
+check('A6', '档位选择器（**v1.162 迁入弹窗**）：`data-ai-enhance-model` **恰 1 处**、落在 `data-admin-dialog="ai-enhance-face"` 弹窗内（**按钮右侧不再挂下拉**）、**无 `v-if` 门**（弹窗本身即管理员门）、`v-model="aiEnhanceRunModel"`、`:disabled="aiEnhanceStatus !== \'confirm\'"`（点【開始修復】后锁定）、选项**恰 2 项**且 value 一律取 `aiEnhance.AI_ENHANCE_MODEL_*` 常量（视图零 id 字面值）、组件级 ref 恰 1（本次下发，零浏览器存储）', {
   selectHits: 1,
-  inCard: true,
+  inDialog: true,
+  inCard: false,
   afterAiButton: true,
-  gate: 'canAiEnhanceFace && !face.isEdge',
+  gate: null,
   vModel: true,
+  disabledGate: true,
   optionCount: 2,
   optionsFromConst: 2,
-  modelRefHits: 1,
+  modelRefHits: 0,
   runRefHits: 1
 }, {
   selectHits: viewJudge.modelSelectHits,
+  inDialog: viewJudge.modelSelInDialog,
   inCard: viewJudge.modelSelInCard,
   afterAiButton: viewJudge.modelSelAfterAi,
   gate: viewJudge.modelSelectGate,
   vModel: viewJudge.modelSelectVModel,
+  disabledGate: viewJudge.modelSelectDisabledGate,
   optionCount: viewJudge.modelOptionCount,
   optionsFromConst: viewJudge.modelOptionsFromConst,
   modelRefHits: viewJudge.modelRefHits,
@@ -475,11 +482,11 @@ check('A6', '档位下拉（本单新增）：`<select data-ai-enhance-model>` *
 })
 
 /* --------------------------------- A7 档位常量（本单 P4-e / P4-f） ---------------------- */
-check('A7', '档位常量（本单）：**e** 下拉默认档 —— 服务层 `AI_ENHANCE_MODEL_DEFAULT` 实值逐字 `banana`（经别名二级解析到实值），且视图两处 ref 都取 `aiEnhance.AI_ENHANCE_MODEL_DEFAULT`；**f** 两个上屏 label 常量实值逐字 ＝ `香蕉-fast` / `千問 3.0 Pro`（繁体「問」）、选项 `<option>` 的 value 与文案**都走常量**、视图内档位 id **零字面值**', {
+check('A7', '档位常量（本单）：**e** 下拉默认档 —— 服务层 `AI_ENHANCE_MODEL_DEFAULT` 实值逐字 `banana`（经别名二级解析到实值），且视图该 ref 取 `aiEnhance.AI_ENHANCE_MODEL_DEFAULT`；**f** 两个上屏 label 常量实值逐字 ＝ `NanoBanana Fast` / `Qwen Image 3.0`、选项 `<option>` 的 value 与文案**都走常量**、视图内档位 id **零字面值**', {
   defaultModel: 'banana',
-  viewUsesDefaultConst: 2,
-  bananaLabel: '香蕉-fast',
-  qwenLabel: '千問 3.0 Pro',
+  viewUsesDefaultConst: 1,
+  bananaLabel: 'NanoBanana Fast',
+  qwenLabel: 'Qwen Image 3.0',
   optionValuesFromConst: 2,
   optionLabelsFromConst: 2,
   viewIdLiterals: 0
@@ -490,7 +497,7 @@ check('A7', '档位常量（本单）：**e** 下拉默认档 —— 服务层 `
   qwenLabel: constValueOf('AI_ENHANCE_MODEL_QWEN_LABEL'),
   optionValuesFromConst: countOf(viewSrc, ':value="aiEnhance.AI_ENHANCE_MODEL_'),
   optionLabelsFromConst: countOf(viewSrc, '{{ aiEnhance.AI_ENHANCE_MODEL_'),
-  viewIdLiterals: countOf(viewSrc, "'banana'") + countOf(viewSrc, "'qwen-image-3.0-pro'")
+  viewIdLiterals: countOf(viewSrc, "'banana'") + countOf(viewSrc, "'qwen-image-3.0'") + countOf(viewSrc, "'qwen-image-3.0-pro'")
 })
 
 /* ------------------------- A8：候選行镜像通道（v1.158） ------------------------- */
@@ -523,13 +530,13 @@ check('B2', '`verify-admin-buttons.mjs` 的 `ADMIN_GATES` 仍**恰 11 门**（�
   hasAi: gateIds.includes('canAiEnhanceFace')
 })
 
-check('B3', '`verify-admin-buttons` B3 同一把尺子：`v-if="canAiEnhanceFace…"` 后 320 字内取到的 `class=` 均含 `btn--admin`（**本单该门恰 2 次** —— 按钮 ＋ 档位下拉，两处都须紧跟带 `btn--admin` 的 class；命中数仍钉死，防「没取到样本」冒充全绿）', { hitCount: 2, allClassesAdmin: true }, {
+check('B3', '`verify-admin-buttons` B3 同一把尺子：`v-if="canAiEnhanceFace…"` 后 320 字内取到的 `class=` 均含 `btn--admin`（**v1.162 起该门恰 1 次** —— 只有按钮；下拉已迁入弹窗、不再挂该门；命中数仍钉死，防「没取到样本」冒充全绿）', { hitCount: 1, allClassesAdmin: true }, {
   hitCount: viewJudge.gateClassesAll.length,
   allClassesAdmin:
-    viewJudge.gateClassesAll.length === 2 && viewJudge.gateClassesAll.every((cls) => cls && /\bbtn--admin\b/.test(cls))
+    viewJudge.gateClassesAll.length === 1 && viewJudge.gateClassesAll.every((cls) => cls && /\bbtn--admin\b/.test(cls))
 })
 
-check('B4', '弹窗与函数零改：`data-admin-dialog="ai-enhance-face"` 恰 1、`@click="openAiEnhance(face, aiEnhanceModel)"` 恰 1（本单：所选档位随 click 传入）、`function openAiEnhance(` 恰 1', {
+check('B4', '弹窗与函数零改：`data-admin-dialog="ai-enhance-face"` 恰 1、`@click="openAiEnhance(face)"` 恰 1（v1.162：档位不再随 click 传入）、`function openAiEnhance(` 恰 1', {
   dialogHits: 1,
   clickSites: 1,
   fnDef: 1
