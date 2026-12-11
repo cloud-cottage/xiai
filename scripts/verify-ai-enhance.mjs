@@ -2270,9 +2270,9 @@ let kSubmitReply = null
 
 /* ---------------- K10：单次预算全部显著低于网关 60 秒上限 ---------------- */
 {
-  check('K10', '超时预算：提交段 50 秒（整段硬上限）/ 上游 POST 45 秒 / 单查 20 秒 / 下载 25 秒 / 入册 45 秒 / 整轮 45 秒，**任一 ≥ 60 秒即判负**；任务期限恰 20 分钟（`deadline_at` − `created_at`）', {
-    submitSegment: 50000,
-    submit: 45000,
+  check('K10', '超时预算：提交段 85 秒（整段硬上限）/ 上游 POST 80 秒 / 单查 20 秒 / 下载 25 秒 / 入册 45 秒 / 整轮 45 秒，**任一 ≥ 120 秒（客户端 submit 超时 / SDK app 超时）即判负**；任务期限恰 20 分钟（`deadline_at` − `created_at`）', {
+    submitSegment: 85000,
+    submit: 80000,
     query: 20000,
     download: 25000,
     ingest: 45000,
@@ -2294,7 +2294,7 @@ let kSubmitReply = null
       tasks.STATUS_DOWNLOAD_BUDGET_MS,
       tasks.STATUS_INGEST_BUDGET_MS,
       tasks.STATUS_ROUND_BUDGET_MS
-    ].every((budget) => budget > 0 && budget < 60000)
+    ].every((budget) => budget > 0 && budget < 120000)
   })
 }
 

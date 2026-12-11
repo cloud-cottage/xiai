@@ -140,7 +140,7 @@ export const AI_ENHANCE_TIMEOUT_MS = 120000
  * ＝ 56000 ＋ 4000 餘量，**恰好高於服務端最壞牆鐘**。
  *
  * 起因（已被生產事實推翻的舊假設）：本文件原口徑讓 `ai-enhance-submit` 與狀態輪詢**同走全局默認
- * 15000 ms**，註釋寫著「它們都是快回包」；而服務端光上游 `POST` 預算就是 **45 秒**、整段 50 秒 ⇒
+ * 15000 ms**，註釋寫著「它們都是快回包」；而服務端光上游 `POST` 預算就是 **80 秒**、整段 85 秒（v1.161） ⇒
  * 只要上游真等超過 15 秒，**客戶端必然先判 `TIMEOUT` 傳輸層失敗**並上屏
  * 「雲端連線失敗；本次修復任務可能仍在進行…」，服務端卻仍在跑到 45〜50 秒才判上游超時＋退款
  * ⇒ 用戶**永遠看不到真實失敗原因**。把 submit 一路補到 60 秒後，這個錯配不再可能。
@@ -155,7 +155,7 @@ export const AI_ENHANCE_TIMEOUT_MS = 120000
  *  ③ SDK app 級 `CLOUD_FN_SDK_TIMEOUT_MS`（120000）本就大於本值 ⇒ 不會先於外層掐斷；
  *  ④ legacy `ai-enhance-face` 的 `AI_ENHANCE_TIMEOUT_MS`（120000）**逐字不變**。
  */
-export const AI_ENHANCE_SUBMIT_TIMEOUT_MS = 60000
+export const AI_ENHANCE_SUBMIT_TIMEOUT_MS = 100000
 
 /* ============================================================================
    「提交 ＋ 輪詢狀態」的節奏與上屏文案（本單；**凍結值，逐字照抄上屏**）
@@ -685,10 +685,10 @@ export async function enhanceFaceImage(input, runtime) {
      只有 legacy 的 `ai-enhance-face` 才需要 `AI_ENHANCE_TIMEOUT_MS`（120000），全局默認逐字不變。
      【取代注 · 本單「提交超時對齊」——**上一段已被生產事實推翻，舊文逐字保留如上、不刪歷史**】
      「兩發都是快回包」只對 `ai-enhance-status` 成立：`ai-enhance-submit` 服務端段牆鐘是
-     50 秒 ＋ 收尾 6 秒（上游 POST 預算 45 秒）⇒ 15000 ms 的全局預算**方向相反** —— 上游一慢，
+     85 秒 ＋ 收尾 2 秒（上游 POST 預算 80 秒，v1.161）⇒ 15000 ms 的全局預算**方向相反** —— 上游一慢，
      客戶端必先判 `TIMEOUT` 上屏「雲端連線失敗」，服務端卻還在跑到 45〜50 秒才判超時＋退款，
      用戶永遠看不到真因。**取代結論**：本跳改帶 `timeoutMs: AI_ENHANCE_SUBMIT_TIMEOUT_MS`
-     （60000，＝ 服務端最壞 56000 ＋ 4000 餘量）；`ai-enhance-status` **仍走全局默認 15000**
+     （100000，＝ 服務端最壞 87000 ＋ 13000 餘量）；`ai-enhance-status` **仍走全局默認 15000**
      （它是真快回包，本注不改它）；`ai-enhance-list` / `ai-enhance-discard` 與全局默認
      `CLOUD_FUNCTION_TIMEOUT_MS`（15000）**逐字不變**（本文件零改動那個常量）。
      ------------------------------------------------------------------ */
